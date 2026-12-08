@@ -102,6 +102,7 @@ window.addEventListener('hashchange', render);
 /* ---------- UI bits ---------- */
 function field(id, label, input, hint) { return `<div class="field"><label for="${id}">${label}</label>${input}${hint ? `<small>${hint}</small>` : ''}</div>`; }
 function playerName(p) { return p ? `${p.first_name} ${p.last_name}` : ''; }
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { sensitivity: 'base', numeric: true });
 function shownName(p) { return p && p.show_nickname && p.nickname ? p.nickname : playerName(p); }
 function tierChip(t) { return `<span class="chip tier-${esc(t)}">${esc(t)}</span>`; }
 function statusChip(s) { const L = { draft: 'Draft', open: 'Registration open', running: 'Running', finished: 'Finished' }; return `<span class="chip st-${esc(s)}">${L[s] || esc(s)}</span>`; }

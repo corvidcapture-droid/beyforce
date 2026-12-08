@@ -5,7 +5,7 @@ const DECK = {
   parts: null,
   async load(force) {
     if (this.parts && !force) return this.parts;
-    this.parts = await q(sb.from('parts').select('id, name, abbr, slot, status').neq('status', 'retired').order('name'));
+    this.parts = (await q(sb.from('parts').select('id, name, abbr, slot, status').neq('status', 'retired'))).sort(byName);
     return this.parts;
   },
   byId(id) { return (this.parts || []).find(p => p.id === Number(id)); },

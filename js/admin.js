@@ -312,6 +312,7 @@ async function adminParts(main) {
   const parts = await q(sb.from('parts').select('*').order('slot').order('name'));
   let slot = 'blade';
   const draw = () => {
+    parts.sort(byName);
     main.innerHTML = `<section class="wrap"><a href="#/admin">← Admin</a><h1>Parts catalogue</h1>
       <p class="muted">The dropdowns players use when entering decks. Pending parts are hidden from players until approved.</p>
       <div class="tabs">${Object.entries(SLOT_NAMES).map(([k, l]) => `<button class="${slot === k ? 'on' : ''}" data-sl="${k}">${l} (${parts.filter(p => p.slot === k).length})</button>`).join('')}</div>
@@ -321,12 +322,12 @@ async function adminParts(main) {
         <td><select data-ps="${p.id}" aria-label="Status">${['approved', 'pending', 'retired'].map(s => `<option ${p.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></section>`;
     $$('[data-sl]').forEach(b => b.onclick = () => { slot = b.dataset.sl; draw(); });
     const upd = async (pid, patch) => { try { await q(sb.from('parts').update(patch).eq('id', pid)); Object.assign(parts.find(p => p.id === +pid), patch); toast('Saved', 'good'); } catch (err) { toast(errMsg(err), 'bad'); } };
-    $$('[data-pn]').forEach(i => i.onchange = () => upd(i.dataset.pn, { name: i.value.trim() }));
+    $$('[data-pn]').forEach(i => i.onchange = async () => { await upd(i.dataset.pn, { name: i.value.trim() }); draw(); });
     $$('[data-pc]').forEach(i => i.onchange = () => upd(i.dataset.pc, { abbr: i.value.trim() }));
     $$('[data-ps]').forEach(i => i.onchange = () => upd(i.dataset.ps, { status: i.value }));
     $('#pa').onsubmit = async e => {
       e.preventDefault();
-      try { const r = await q(sb.from('parts').insert({ name: $('#pa-n').value.trim(), abbr: $('#pa-a').value.trim(), slot }).select('*').single()); parts.push(r); toast('Part added', 'good'); draw(); }
+      try { const r = await q(sb.from('parts').insert({ name: $('#pa-n').value.trim(), abbr: $('#pa-a').value.trim(), slot }).select('*').single()); parts.push(r); DECK.load(true); toast('Part added', 'good'); draw(); }
       catch (err) { toast(errMsg(err), 'bad'); }
     };
   };
