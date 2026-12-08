@@ -32,9 +32,25 @@ function authForm(main, after) {
   draw();
 }
 
+async function saveNickname(id) {
+  const nick = $('#p-nick').value.trim(), show = ($('input[name=p-show]:checked') || {}).value === 'nick';
+  if (show && !nick) throw new Error('Enter a nickname, or show the real name');
+  await rpc('set_nickname', { p_id: id, p_nickname: nick, p_show: show });
+}
+function wireNickname(exceptId) {
+  const inp = $('#p-nick'), msg = $('#p-nick-msg'); if (!inp) return;
+  let t; inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
+    const v = inp.value.trim(); if (v.length < 2) { msg.textContent = '2 to 24 characters. Every nickname is unique.'; msg.style.color = ''; return; }
+    try { const taken = await rpc('nickname_taken', { p_nickname: v, p_except: exceptId || null }); msg.textContent = taken ? 'That nickname is taken.' : 'Available.'; msg.style.color = taken ? '#fca5a5' : '#A4FE25'; } catch { }
+  }, 350); });
+}
 function playerForm(p) {
   return `${field('p-first', 'First name', `<input id="p-first" required maxlength="60" value="${esc(p ? p.first_name : '')}" autocomplete="off">`)}
     ${field('p-last', 'Surname', `<input id="p-last" required maxlength="60" value="${esc(p ? p.last_name : '')}" autocomplete="off">`)}
+    ${field('p-nick', 'Nickname (optional)', `<input id="p-nick" maxlength="24" value="${esc(p ? p.nickname || '' : '')}" autocomplete="off" placeholder="e.g. DranMaster">`, '<span id="p-nick-msg">2 to 24 characters. Every nickname is unique.</span>')}
+    <fieldset class="field" style="border:0;padding:0;margin:0 0 14px"><legend class="lbl" style="padding:0">Name shown in tournaments</legend>
+      <label class="check"><input type="radio" name="p-show" value="name" ${p && p.show_nickname ? '' : 'checked'}><span>Real name</span></label>
+      <label class="check"><input type="radio" name="p-show" value="nick" ${p && p.show_nickname ? 'checked' : ''}><span>Nickname</span></label></fieldset>
     ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" required>', 'Used to place the player in the right age division on each event day.')}
     ${field('p-pin', p ? 'New PIN (leave blank to keep)' : '4-digit PIN', `<input id="p-pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" ${p ? '' : 'required'} autocomplete="off">`, 'The player uses this with their player ID. Judges use theirs to score.')}
     ${p ? `<label class="check"><input type="checkbox" id="p-hidden" ${p.hidden ? 'checked' : ''}><span>Hide this player's name on public pages (results still count)</span></label>` : ''}`;
@@ -53,7 +69,7 @@ PAGES.account = async (main, [sub, arg]) => {
     <div class="row spread"><h1 style="margin:0">Account</h1><button class="btn ghost small" id="out">Sign out</button></div>
     <p class="muted">${esc(S.user.email)}${S.account && S.account.is_organiser ? ' · <span class="chip warn">Organiser</span>' : ''}</p>
     <h2>Players</h2>
-    ${S.players.length ? `<div class="grid">${S.players.map(p => `<div class="panel"><div class="row spread"><div><b style="font-size:18px">${esc(playerName(p))}</b><br><small>${esc(p.id)} · age ${ageOn(p.dob)}</small></div>${p.judge_level ? `<span class="chip judge-badge">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</span>` : ''}</div>
+    ${S.players.length ? `<div class="grid">${S.players.map(p => `<div class="panel"><div class="row spread"><div><b style="font-size:18px">${esc(playerName(p))}</b>${p.nickname ? ` <span class="chip">${esc(p.nickname)}</span>` : ''}<br><small>${esc(p.id)} · age ${ageOn(p.dob)} · shown as ${esc(shownName(p))}</small></div>${p.judge_level ? `<span class="chip judge-badge">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</span>` : ''}</div>
       <div class="row" style="margin-top:12px"><a class="btn small" href="#/account/card/${p.id}">QR player ID</a><a class="btn small" href="#/next/${p.id}">Next match</a><a class="btn small ghost" href="#/account/player/${p.id}">Edit</a></div></div>`).join('')}</div>` : '<p class="muted">No player profiles yet.</p>'}
     <details class="panel" ${S.players.length ? '' : 'open'}><summary style="cursor:pointer;font-weight:700">Add a player</summary>
       <form id="addp" style="margin-top:14px">${playerForm()}<button class="btn primary">Add player</button></form></details>
@@ -69,11 +85,15 @@ PAGES.account = async (main, [sub, arg]) => {
     <div class="panel"><p>You can download everything Beyforce holds about your players, or erase a player's personal information from their Edit page.</p>
     <button class="btn" id="dl">Download my data</button> <a href="#/privacy">How data is used</a></div>
   </section>`;
+  wireNickname(null);
   $('#out').onclick = async () => { await sb.auth.signOut(); S.user = null; refreshNav(); go('#/home'); };
   $('#addp').onsubmit = async e => {
     e.preventDefault();
     try {
+      if (($('input[name=p-show]:checked') || {}).value === 'nick' && !$('#p-nick').value.trim()) throw new Error('Enter a nickname, or show the real name');
+      if ($('#p-nick').value.trim() && await rpc('nickname_taken', { p_nickname: $('#p-nick').value.trim(), p_except: null })) throw new Error('That nickname is taken. Try another.');
       const id = await rpc('create_player', { p_first: $('#p-first').value, p_last: $('#p-last').value, p_dob: $('#p-dob').value, p_pin: $('#p-pin').value });
+      if ($('#p-nick').value.trim()) await saveNickname(id);
       toast(`Player ${id} added`, 'good'); render();
     } catch (err) { toast(errMsg(err), 'bad'); }
   };
@@ -93,9 +113,10 @@ async function editPlayer(main, id) {
     <button class="btn danger" id="del">Erase ${esc(p.first_name)}'s profile</button></div></section>`;
   $('#ep').onsubmit = async e => {
     e.preventDefault();
-    try { await rpc('update_player', { p_id: id, p_first: $('#p-first').value, p_last: $('#p-last').value, p_pin: $('#p-pin').value, p_hidden: $('#p-hidden').checked }); toast('Saved', 'good'); go('#/account'); }
+    try { await saveNickname(id); await rpc('update_player', { p_id: id, p_first: $('#p-first').value, p_last: $('#p-last').value, p_pin: $('#p-pin').value, p_hidden: $('#p-hidden').checked }); toast('Saved', 'good'); go('#/account'); }
     catch (err) { toast(errMsg(err), 'bad'); }
   };
+  wireNickname(id);
   let armed = false;
   $('#del').onclick = async () => {
     if (!armed) { armed = true; $('#del').textContent = 'Tap again to erase permanently'; return; }
@@ -106,7 +127,7 @@ async function editPlayer(main, id) {
 async function idCards(main, which) {
   const list = which === 'all' ? S.players : S.players.filter(p => p.id === which);
   main.innerHTML = `<section class="wrap"><div class="row noprint" style="margin-bottom:16px"><a class="btn ghost" href="#/account">← Account</a><button class="btn primary" onclick="print()">Print</button></div>
-    <div class="row" style="align-items:flex-start;gap:20px">${list.map(p => `<div class="idcard"><div class="nm">${esc(playerName(p))}</div>
+    <div class="row" style="align-items:flex-start;gap:20px">${list.map(p => `<div class="idcard"><div class="nm">${esc(shownName(p))}</div>
       <div style="margin:10px auto">${qrSvg(siteUrl('next/' + p.id), 200)}</div><div class="id">${esc(p.id)}</div>
       ${p.judge_level ? `<div class="jb">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</div>` : ''}<div style="font-size:12px;margin-top:8px">BEYFORCE PLAYER ID</div></div>`).join('')}</div>
     <p class="muted noprint" style="margin-top:16px">Show this at check-in and to judges. Scanning it opens the player's next match.</p></section>`;

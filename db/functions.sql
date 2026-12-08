@@ -334,9 +334,27 @@ language sql security definer set search_path = public as $$
   update public.accounts set full_name = trim(p_name), phone = trim(p_phone) where id = auth.uid()
 $$;
 
+create or replace function public.set_nickname(p_id text, p_nickname text, p_show boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare v text := nullif(trim(coalesce(p_nickname, '')), '');
+begin
+  if not exists (select 1 from public.players where id = p_id and (account_id = auth.uid() or public.is_organiser())) then
+    raise exception 'Not your player profile' using errcode = 'P0001'; end if;
+  if v is not null and v !~ '^[A-Za-z0-9 _.\-]{2,24}$' then
+    raise exception 'Nicknames are 2 to 24 letters, numbers, spaces, dots, dashes or underscores' using errcode = 'P0001'; end if;
+  if v is not null and exists (select 1 from public.players where lower(trim(nickname)) = lower(v) and id <> p_id) then
+    raise exception 'That nickname is taken. Try another.' using errcode = 'P0001'; end if;
+  update public.players set nickname = v, show_nickname = (v is not null and coalesce(p_show, false)) where id = p_id;
+end $$;
+
+create or replace function public.nickname_taken(p_nickname text, p_except text default null) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.players where lower(trim(nickname)) = lower(trim(p_nickname)) and id is distinct from p_except)
+$$;
+
 revoke execute on all functions in schema public from public;
 revoke execute on all functions in schema public from anon, authenticated;
-grant execute on function public.update_account, public.create_player, public.update_player, public.delete_player, public.register_player, public.update_deck to authenticated;
+grant execute on function public.set_nickname, public.nickname_taken, public.update_account, public.create_player, public.update_player, public.delete_player, public.register_player, public.update_deck to authenticated;
 grant execute on function public.deck_problems, public.age_on, public.is_organiser to anon, authenticated;
 grant execute on function public.judge_login, public.judge_deck, public.judge_verify_deck, public.judge_station, public.judge_score,
   public.judge_undo, public.judge_set, public.judge_confirm, public.judge_reopen to anon, authenticated;

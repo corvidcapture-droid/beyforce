@@ -49,7 +49,7 @@ async function loadAccount() {
   S.user = data.session ? data.session.user : null;
   if (S.user) {
     S.account = (await q(sb.from('accounts').select('*').eq('id', S.user.id).maybeSingle())) || { id: S.user.id, email: S.user.email, is_organiser: false };
-    S.players = await q(sb.from('players').select('id, first_name, last_name, dob, judge_level, hidden').eq('account_id', S.user.id).order('created_at'));
+    S.players = await q(sb.from('players').select('id, first_name, last_name, nickname, show_nickname, dob, judge_level, hidden').eq('account_id', S.user.id).order('created_at'));
   } else { S.account = null; S.players = []; }
 }
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.user = null; S.account = null; S.players = []; } });
@@ -102,6 +102,7 @@ window.addEventListener('hashchange', render);
 /* ---------- UI bits ---------- */
 function field(id, label, input, hint) { return `<div class="field"><label for="${id}">${label}</label>${input}${hint ? `<small>${hint}</small>` : ''}</div>`; }
 function playerName(p) { return p ? `${p.first_name} ${p.last_name}` : ''; }
+function shownName(p) { return p && p.show_nickname && p.nickname ? p.nickname : playerName(p); }
 function tierChip(t) { return `<span class="chip tier-${esc(t)}">${esc(t)}</span>`; }
 function statusChip(s) { const L = { draft: 'Draft', open: 'Registration open', running: 'Running', finished: 'Finished' }; return `<span class="chip st-${esc(s)}">${L[s] || esc(s)}</span>`; }
 

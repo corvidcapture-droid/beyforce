@@ -39,19 +39,24 @@ create table public.players (
   pin_hash text not null,
   judge_level text not null default '' check (judge_level in ('', 'judge', 'head')),
   hidden boolean not null default false,
+  nickname text check (nickname is null or length(trim(nickname)) between 2 and 24),
+  show_nickname boolean not null default false,
   pin_fails int not null default 0,
   pin_locked_until timestamptz,
   created_at timestamptz not null default now()
 );
 create index on public.players(account_id);
+create unique index players_nickname_unique on public.players (lower(trim(nickname))) where nickname is not null;
 
 create or replace function public.age_on(p_dob date, p_day date) returns int
 language sql immutable as $$ select extract(year from age(p_day, p_dob))::int $$;
 
--- Public face of a player: under-18s show first name + surname initial; hidden players show "Player BF-xxxx".
+-- Public face of a player: their nickname if they chose it; otherwise under-18s show first name + surname initial.
+-- Hidden players show "Player BF-xxxx".
 create or replace view public.player_cards as
   select p.id,
          case when p.hidden then 'Player ' || p.id
+              when p.show_nickname and p.nickname is not null then p.nickname
               when public.age_on(p.dob, current_date) < 18 then p.first_name || ' ' || left(p.last_name, 1) || '.'
               else p.first_name || ' ' || p.last_name end as name,
          p.judge_level
