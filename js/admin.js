@@ -29,12 +29,13 @@ async function eventForm(main, id) {
   const mn = (DECK.parts || []).find(p => p.abbr === 'MN' && p.slot === 'bit');
   const banned = ev ? (s.banned || []) : (mn ? [mn.id] : []);
   const regionOther = ev && !REGIONS.includes(ev.region);
+  const venueOther = ev && ev.venue && !VENUES.includes(ev.venue);
   main.innerHTML = `<section class="wrap narrow"><a href="#/admin">← Admin</a><h1>${ev ? 'Edit event' : 'New event'}</h1><form id="ef">
     <div class="panel">
       ${field('e-name', 'Event name', `<input id="e-name" required value="${esc(ev ? ev.name : '')}">`)}
-      <div class="two">${field('e-date', 'Date', `<input id="e-date" type="date" required value="${esc(ev ? ev.event_date : '')}">`)}
-      ${field('e-region', 'Region', `<select id="e-region">${REGIONS.map(r => `<option ${ev && ev.region === r ? 'selected' : ''}>${r}</option>`).join('')}<option value="__other" ${regionOther ? 'selected' : ''}>Other…</option></select><input id="e-region-o" placeholder="Region name" value="${regionOther ? esc(ev.region) : ''}" ${regionOther ? '' : 'hidden'}>`)}</div>
-      ${field('e-venue', 'Venue', `<input id="e-venue" value="${esc(ev ? ev.venue : '')}">`)}
+      <div class="two">${field('e-date', 'Date', `<input id="e-date" type="date" min="2024-01-01" max="2099-12-31" required value="${esc(ev ? ev.event_date : '')}">`)}
+      ${field('e-region', 'Region', `<select id="e-region">${REGIONS.map(r => `<option ${(ev ? ev.region === r : r === 'Johannesburg') ? 'selected' : ''}>${r}</option>`).join('')}<option value="__other" ${regionOther ? 'selected' : ''}>Other…</option></select><input id="e-region-o" placeholder="Region name" value="${regionOther ? esc(ev.region) : ''}" ${regionOther ? '' : 'hidden'}>`)}</div>
+      ${field('e-venue', 'Venue', `<select id="e-venue">${VENUES.map(v => `<option ${!ev || ev.venue === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}<option value="__other" ${venueOther ? 'selected' : ''}>Other…</option></select><input id="e-venue-o" placeholder="Venue name" value="${venueOther ? esc(ev.venue) : ''}" ${venueOther ? '' : 'hidden'}>`)}
       <div class="two">${field('e-tier', 'Tier', `<select id="e-tier">${['X1', 'X2', 'X3'].map(t => `<option ${ev ? (ev.tier === t ? 'selected' : '') : (t === 'X2' ? 'selected' : '')}>${t}</option>`).join('')}</select>`, 'X1 competitive · X2 ranked with a twist · X3 casual')}
       ${field('e-status', 'Status', `<select id="e-status">${[['draft', 'Draft (hidden)'], ['open', 'Registration open'], ['running', 'Running'], ['finished', 'Finished']].map(([k, l]) => `<option value="${k}" ${(ev ? ev.status : 'draft') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
       ${field('e-twist', 'X2 twist (shown on the event page)', `<input id="e-twist" value="${esc(ev ? ev.twist : '')}" placeholder="e.g. single-Bey format, extra banned parts">`)}
@@ -55,6 +56,7 @@ async function eventForm(main, id) {
   const pnote = () => { $('#e-pnote').textContent = PRESETS[$('#e-preset').value].note; };
   $('#e-preset').onchange = () => { const p = PRESETS[$('#e-preset').value]; $('#e-cut').value = p.cut; if ($('#e-preset').value === 'casual') $('#e-tier').value = 'X3'; pnote(); }; pnote();
   $('#e-region').onchange = () => { $('#e-region-o').hidden = $('#e-region').value !== '__other'; };
+  $('#e-venue').onchange = () => { $('#e-venue-o').hidden = $('#e-venue').value !== '__other'; };
   $('#ef').onsubmit = async e => {
     e.preventDefault();
     const preset = $('#e-preset').value;
@@ -62,7 +64,7 @@ async function eventForm(main, id) {
       roundTarget: +$('#e-rt').value, cutTarget: +$('#e-rt').value, finalTarget: +$('#e-ft').value, banned: $$('#e-ban option').filter(o => o.selected).map(o => +o.value),
       blockDeckProblems: $('#e-block').checked, deckSize: s.deckSize || 3 };
     const region = $('#e-region').value === '__other' ? $('#e-region-o').value.trim() : $('#e-region').value;
-    const row = { name: $('#e-name').value.trim(), event_date: $('#e-date').value, venue: $('#e-venue').value.trim(), region: region || 'Johannesburg', tier: $('#e-tier').value, status: $('#e-status').value, twist: $('#e-twist').value.trim(), settings };
+    const row = { name: $('#e-name').value.trim(), event_date: $('#e-date').value, venue: $('#e-venue').value === '__other' ? $('#e-venue-o').value.trim() : $('#e-venue').value, region: region || 'Johannesburg', tier: $('#e-tier').value, status: $('#e-status').value, twist: $('#e-twist').value.trim(), settings };
     try {
       let eid = id;
       if (id) await q(sb.from('events').update(row).eq('id', id));

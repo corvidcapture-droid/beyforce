@@ -17,6 +17,7 @@ const minsSince = d => d ? Math.floor((Date.now() - new Date(d).getTime()) / 600
 const ageOn = (dob, day) => { const a = new Date(dob + 'T12:00:00'), b = new Date((day || new Date().toISOString().slice(0, 10)) + 'T12:00:00'); let y = b.getFullYear() - a.getFullYear(); if (b.getMonth() < a.getMonth() || (b.getMonth() === a.getMonth() && b.getDate() < a.getDate())) y--; return y; };
 const uid = () => Math.random().toString(36).slice(2, 10);
 const REGIONS = ['Pretoria', 'Johannesburg', 'Cape Town'];
+const VENUES = ['Nexus Hub'];
 const FIN = { spin: { label: 'Spin', pts: 1 }, over: { label: 'Over', pts: 2 }, burst: { label: 'Burst', pts: 2 }, extreme: { label: 'Extreme', pts: 3 }, misc: { label: 'Misc', pts: 1 } };
 const MISC_REASONS = ['False launch', 'Late launch', 'Launch obstruction', 'Penalty', 'Other ruling'];
 

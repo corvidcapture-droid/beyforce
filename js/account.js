@@ -51,7 +51,7 @@ function playerForm(p) {
     <fieldset class="field" style="border:0;padding:0;margin:0 0 14px"><legend class="lbl" style="padding:0">Name shown in tournaments</legend>
       <label class="check"><input type="radio" name="p-show" value="name" ${p && p.show_nickname ? '' : 'checked'}><span>Real name</span></label>
       <label class="check"><input type="radio" name="p-show" value="nick" ${p && p.show_nickname ? 'checked' : ''}><span>Nickname</span></label></fieldset>
-    ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" required>', 'Used to place the player in the right age division on each event day.')}
+    ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}" required>', 'Used to place the player in the right age division on each event day.')}
     ${field('p-pin', p ? 'New PIN (leave blank to keep)' : '4-digit PIN', `<input id="p-pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" ${p ? '' : 'required'} autocomplete="off">`, 'The player uses this with their player ID. Judges use theirs to score.')}
     ${p ? `<label class="check"><input type="checkbox" id="p-hidden" ${p.hidden ? 'checked' : ''}><span>Hide this player's name on public pages (results still count)</span></label>` : ''}`;
 }
