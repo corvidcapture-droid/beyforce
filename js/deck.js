@@ -5,7 +5,7 @@ const DECK = {
   parts: null,
   async load(force) {
     if (this.parts && !force) return this.parts;
-    this.parts = (await q(sb.from('parts').select('id, name, abbr, slot, status').neq('status', 'retired'))).sort(byName);
+    this.parts = (await q(sb.from('parts').select('id, name, alt_name, abbr, slot, status').neq('status', 'retired'))).sort(byName);
     return this.parts;
   },
   byId(id) { return (this.parts || []).find(p => p.id === Number(id)); },
@@ -14,7 +14,7 @@ const DECK = {
   blank(size) { return Array.from({ length: size || 3 }, () => ({ line: 'BX', rib: false, parts: {} })); },
   slotsFor(bey) {
     const s = LINES[bey.line] ? LINES[bey.line].slots.slice() : LINES.BX.slots.slice();
-    if (bey.rib) { const i = s.indexOf('ratchet'); s.splice(i, 2, 'ratchet_bit'); }
+    const ri = s.indexOf('ratchet'); if (bey.rib && ri >= 0) s.splice(ri, 2, 'ratchet_bit');
     return s;
   },
   // [{bey, slot, kind:'dup'|'ban'|'custom', msg}]
@@ -57,7 +57,7 @@ const DECK = {
         <div class="bey" data-i="${i}">
           <div class="row spread"><h3>Bey ${i + 1}</h3>
             <div class="row"><select aria-label="Bey ${i + 1} line" data-line="${i}" style="width:auto">${Object.entries(LINES).map(([k, l]) => `<option value="${k}" ${b.line === k ? 'selected' : ''}>${l.name}</option>`).join('')}</select>
-            <label class="row" style="gap:6px;font-size:14px"><input type="checkbox" data-rib="${i}" ${b.rib ? 'checked' : ''}> Ratchet-integrated bit</label></div></div>
+            ${(LINES[b.line] || LINES.BX).slots.includes('ratchet') ? `<label class="row" style="gap:6px;font-size:14px"><input type="checkbox" data-rib="${i}" ${b.rib ? 'checked' : ''}> Ratchet-integrated bit</label>` : ''}</div></div>
           <div class="slots">${this.slotsFor(b).map(s => {
             const p = probs.filter(x => x.bey === i && x.slot === s);
             const cls = p.some(x => x.kind === 'dup') ? 'dup' : p.some(x => x.kind === 'ban') ? 'ban' : p.some(x => x.kind === 'custom') ? 'custom' : '';
@@ -65,7 +65,7 @@ const DECK = {
             const id = `f-${i}-${s}`;
             return `<div class="slot ${cls}"><label for="${id}" class="lbl">${SLOT_NAMES[s]}</label><input id="${id}" data-bey="${i}" data-slot="${s}" list="${listId(s)}" autocomplete="off" value="${esc(this.label(b.parts[s]))}" placeholder="Type to search">${msg ? `<small class="msg">${esc(msg)}</small>` : ''}</div>`;
           }).join('')}</div>
-        </div>`).join('') + Object.entries(lists).map(([slot, id]) => `<datalist id="${id}">${(this.parts || []).filter(p => p.slot === slot && p.status === 'approved').map(p => `<option value="${esc(p.name + (p.abbr && p.slot.includes('bit') ? ` (${p.abbr})` : ''))}">`).join('')}</datalist>`).join('');
+        </div>`).join('') + Object.entries(lists).map(([slot, id]) => `<datalist id="${id}">${(this.parts || []).filter(p => p.slot === slot && p.status === 'approved').map(p => `<option value="${esc(p.name + (p.abbr && p.slot.includes('bit') ? ` (${p.abbr})` : ''))}">` + (p.alt_name ? `<option value="${esc(p.alt_name)}" label="${esc(p.name)}">` : '')).join('')}</datalist>`).join('');
       const dups = probs.filter(p => p.kind === 'dup').length / 2, bans = probs.filter(p => p.kind === 'ban').length;
       if (opts.onStatus) opts.onStatus({ dups, bans, customs: probs.filter(p => p.kind === 'custom').length, incomplete: this.incomplete(deck) });
     };
@@ -76,7 +76,7 @@ const DECK = {
       else if (t.dataset.slot) {
         const txt = t.value.trim(), slot = t.dataset.slot;
         const match = (this.parts || []).find(p => p.slot === slot && p.status === 'approved' &&
-          [p.name.toLowerCase(), (p.name + ' (' + p.abbr + ')').toLowerCase(), (p.abbr || '').toLowerCase()].includes(txt.toLowerCase()));
+          [p.name.toLowerCase(), (p.name + ' (' + p.abbr + ')').toLowerCase(), (p.abbr || '').toLowerCase(), (p.alt_name || '').toLowerCase()].filter(Boolean).includes(txt.toLowerCase()));
         deck[+t.dataset.bey].parts[slot] = !txt ? null : match ? { id: match.id } : { custom: txt };
         const focusId = document.activeElement && document.activeElement.id;
         draw();

@@ -86,7 +86,8 @@ create table public.parts (
   id serial primary key,
   name text not null,
   abbr text not null default '',
-  slot text not null check (slot in ('lock_chip','over_blade','main_blade','assist_blade','blade','ratchet','bit','ratchet_bit')),
+  slot text not null check (slot in ('lock_chip','over_blade','main_blade','assist_blade','blade','ratchet_blade','ratchet','bit','ratchet_bit')),
+  alt_name text,                    -- Hasbro name where it differs from the Takara Tomy name
   status text not null default 'approved' check (status in ('approved','pending','retired')),
   note text not null default '',
   created_at timestamptz not null default now(),

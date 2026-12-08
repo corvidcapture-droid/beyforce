@@ -314,20 +314,21 @@ async function adminParts(main) {
   const draw = () => {
     parts.sort(byName);
     main.innerHTML = `<section class="wrap"><a href="#/admin">← Admin</a><h1>Parts catalogue</h1>
-      <p class="muted">The dropdowns players use when entering decks. Pending parts are hidden from players until approved.</p>
+      <p class="muted">The dropdowns players use when entering decks. Pending parts are hidden from players until approved. Name is the Takara Tomy name; players can also type the Hasbro name. Metal blades sit with main blades.</p>
       <div class="tabs">${Object.entries(SLOT_NAMES).map(([k, l]) => `<button class="${slot === k ? 'on' : ''}" data-sl="${k}">${l} (${parts.filter(p => p.slot === k).length})</button>`).join('')}</div>
-      <div class="panel"><form class="row" id="pa"><input id="pa-n" placeholder="Part name" required style="flex:2;min-width:160px"><input id="pa-a" placeholder="Short code (optional)" style="flex:1;min-width:120px"><button class="btn primary">Add ${esc(SLOT_NAMES[slot].toLowerCase())}</button></form></div>
-      <div class="panel scroll"><table class="t"><thead><tr><th>Name</th><th>Code</th><th>Status</th></tr></thead><tbody>
-      ${parts.filter(p => p.slot === slot).map(p => `<tr><td><input data-pn="${p.id}" value="${esc(p.name)}" aria-label="Name"></td><td><input data-pc="${p.id}" value="${esc(p.abbr)}" style="width:90px" aria-label="Code"></td>
+      <div class="panel"><form class="row" id="pa"><input id="pa-n" placeholder="Part name" required style="flex:2;min-width:160px"><input id="pa-h" placeholder="Hasbro name (if different)" style="flex:2;min-width:160px"><input id="pa-a" placeholder="Short code (optional)" style="flex:1;min-width:120px"><button class="btn primary">Add ${esc(SLOT_NAMES[slot].toLowerCase())}</button></form></div>
+      <div class="panel scroll"><table class="t"><thead><tr><th>Name</th><th>Hasbro name</th><th>Code</th><th>Status</th></tr></thead><tbody>
+      ${parts.filter(p => p.slot === slot).map(p => `<tr><td><input data-pn="${p.id}" value="${esc(p.name)}" aria-label="Name"></td><td><input data-ph="${p.id}" value="${esc(p.alt_name || '')}" aria-label="Hasbro name"></td><td><input data-pc="${p.id}" value="${esc(p.abbr)}" style="width:90px" aria-label="Code"></td>
         <td><select data-ps="${p.id}" aria-label="Status">${['approved', 'pending', 'retired'].map(s => `<option ${p.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></section>`;
     $$('[data-sl]').forEach(b => b.onclick = () => { slot = b.dataset.sl; draw(); });
     const upd = async (pid, patch) => { try { await q(sb.from('parts').update(patch).eq('id', pid)); Object.assign(parts.find(p => p.id === +pid), patch); toast('Saved', 'good'); } catch (err) { toast(errMsg(err), 'bad'); } };
     $$('[data-pn]').forEach(i => i.onchange = async () => { await upd(i.dataset.pn, { name: i.value.trim() }); draw(); });
+    $$('[data-ph]').forEach(i => i.onchange = () => upd(i.dataset.ph, { alt_name: i.value.trim() || null }));
     $$('[data-pc]').forEach(i => i.onchange = () => upd(i.dataset.pc, { abbr: i.value.trim() }));
     $$('[data-ps]').forEach(i => i.onchange = () => upd(i.dataset.ps, { status: i.value }));
     $('#pa').onsubmit = async e => {
       e.preventDefault();
-      try { const r = await q(sb.from('parts').insert({ name: $('#pa-n').value.trim(), abbr: $('#pa-a').value.trim(), slot }).select('*').single()); parts.push(r); DECK.load(true); toast('Part added', 'good'); draw(); }
+      try { const r = await q(sb.from('parts').insert({ name: $('#pa-n').value.trim(), alt_name: $('#pa-h').value.trim() || null, abbr: $('#pa-a').value.trim(), slot }).select('*').single()); parts.push(r); DECK.load(true); toast('Part added', 'good'); draw(); }
       catch (err) { toast(errMsg(err), 'bad'); }
     };
   };

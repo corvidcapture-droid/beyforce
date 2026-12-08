@@ -5,10 +5,11 @@
 const LINES = {
   BX: { name: 'Basic Line', slots: ['blade', 'ratchet', 'bit'] },
   UX: { name: 'Unique Line', slots: ['blade', 'ratchet', 'bit'] },
+  UXR: { name: 'Ratchet-integrated blade', slots: ['ratchet_blade', 'bit'] },
   CX: { name: 'Custom Line', slots: ['lock_chip', 'main_blade', 'assist_blade', 'ratchet', 'bit'] },
   CXI: { name: 'CX Infinity / Expand', slots: ['lock_chip', 'over_blade', 'main_blade', 'assist_blade', 'ratchet', 'bit'] }
 };
-const SLOT_NAMES = { lock_chip: 'Lock chip', over_blade: 'Over blade', main_blade: 'Main blade', assist_blade: 'Assist blade', blade: 'Blade', ratchet: 'Ratchet', bit: 'Bit', ratchet_bit: 'Ratchet-integrated bit' };
+const SLOT_NAMES = { lock_chip: 'Lock chip', over_blade: 'Over blade', main_blade: 'Main or metal blade', assist_blade: 'Assist blade', blade: 'Blade', ratchet_blade: 'Ratchet-integrated blade', ratchet: 'Ratchet', bit: 'Bit', ratchet_bit: 'Ratchet-integrated bit' };
 
 const PRESETS = {
   standard: { name: 'Standard: Swiss + top cut', format: 'swiss', cut: 8, note: 'Swiss rounds, then a top 8 single-elimination cut.' },
