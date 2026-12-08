@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beyforce</title>
+<meta name="description" content="Beyforce: Beyblade X tournaments, scoring and records.">
+<meta name="theme-color" content="#0b0d12">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/" aria-label="Beyforce home"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="3"/><path d="M9 9l14 14M23 9L9 23" stroke="#ff5a1f" stroke-width="4.5" stroke-linecap="square"/></svg><span>BEYFORCE</span></a>
+  <nav class="nav" aria-label="Main">
+    <a href="#/home">Events</a>
+    <a href="#/next">My match</a>
+    <a href="#/rules">Rulings</a>
+    <a href="#/judge">Judge</a>
+    <a href="#/account">Account</a>
+    <a href="#/admin" class="org-only" hidden>Admin</a>
+  </nav>
+</header>
+<main id="main"><section class="wrap"><p class="muted">Loading…</p></section></main>
+<footer class="foot"><p>Beyforce · Beyblade X tournaments · <a href="#/privacy">Privacy</a></p></footer>
+<script src="lib/supabase.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="config.js?v=1"></script>
+<script src="js/tournament.js?v=1"></script>
+<script src="js/core.js?v=1"></script>
+<script src="js/content.js?v=1"></script>
+<script src="js/deck.js?v=1"></script>
+<script src="js/public.js?v=1"></script>
+<script src="js/account.js?v=1"></script>
+<script src="js/judge.js?v=1"></script>
+<script src="js/admin.js?v=1"></script>
+<script src="js/boot.js?v=1"></script>
+</body>
+</html>

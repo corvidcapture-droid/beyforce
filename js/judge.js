@@ -1,0 +1,172 @@
+/* Beyforce — judge app: stations, live scoring, deck checks, corrections. Judges sign in with player ID + PIN. */
+'use strict';
+
+function modal(html) {
+  const ov = document.createElement('div'); ov.className = 'scan'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+  ov.innerHTML = `<div class="panel" style="width:min(92vw,460px);margin:0">${html}</div>`;
+  document.body.appendChild(ov);
+  return { el: ov, close: () => ov.remove() };
+}
+function ask(title, body, okLabel) {
+  return new Promise(res => {
+    const m = modal(`<h2>${title}</h2>${body || ''}<div class="row" style="margin-top:14px"><button class="btn primary" data-ok>${okLabel || 'OK'}</button><button class="btn ghost" data-no>Cancel</button></div>`);
+    $('[data-ok]', m.el).onclick = () => { const v = $('input,select,textarea', m.el); m.close(); res(v ? v.value : true); };
+    $('[data-no]', m.el).onclick = () => { m.close(); res(null); };
+    const f = $('input,select', m.el); if (f) f.focus();
+  });
+}
+
+PAGES.judge = async (main, [eventId, tab]) => {
+  const J = judgeCreds();
+  if (!J) {
+    main.innerHTML = `<section class="wrap narrow"><h1>Judge</h1><p class="muted">Sign in with your player ID and PIN. Only profiles marked as judges can score.</p>
+      <form class="panel" id="jl">${field('j-id', 'Player ID', '<input id="j-id" placeholder="BF-0042" autocomplete="off" required>')}
+      ${field('j-pin', 'PIN', '<input id="j-pin" type="password" inputmode="numeric" maxlength="4" required>')}
+      <div class="row"><button class="btn primary">Sign in</button><button type="button" class="btn" id="j-scan">Scan my QR</button></div></form></section>`;
+    $('#j-scan').onclick = async () => { const t = await scanQR(); if (t) $('#j-id').value = pickPlayerId(t); };
+    $('#jl').onsubmit = async e => {
+      e.preventDefault();
+      try { const id = pickPlayerId($('#j-id').value) || $('#j-id').value; const r = await rpc('judge_login', { p_judge: id, p_pin: $('#j-pin').value }); setJudge({ id: r.id, pin: $('#j-pin').value, name: r.name, level: r.level }); render(); }
+      catch (err) { toast(errMsg(err), 'bad'); }
+    };
+    return;
+  }
+  if (!eventId) {
+    const evs = await q(sb.from('events').select('*').in('status', ['open', 'running']).order('event_date'));
+    main.innerHTML = `<section class="wrap narrow"><div class="row spread"><h1 style="margin:0">Judge</h1><button class="btn ghost small" id="jo">Sign out</button></div>
+      <p class="muted">${esc(J.name)} · ${esc(J.id)} · <span class="chip judge-badge">${J.level === 'head' ? 'Head judge' : 'Judge'}</span></p>
+      <h2>Pick the event</h2>${evs.length ? evs.map(e => `<a class="panel ev" href="#/judge/${e.id}"><div class="row">${tierChip(e.tier)} ${statusChip(e.status)}</div><h3>${esc(e.name)}</h3><p class="muted" style="margin:0">${fmtDate(e.event_date)}</p></a>`).join('') : '<p class="muted">No open or running events.</p>'}</section>`;
+    $('#jo').onclick = () => { setJudge(null); render(); };
+    return;
+  }
+  const creds = { p_judge: J.id, p_pin: J.pin };
+  let D, view = tab || 'stations', selStation = sessionStorage.getItem('bf-stn') || null, busy = false;
+  const refresh = async () => { D = await loadEvent(eventId); D.battles = await loadBattles(D); };
+  const loadBattles = async D => {
+    const ids = D.matches.filter(m => m.status === 'live' || m.status === 'queued').map(m => m.id);
+    return ids.length ? await q(sb.from('battles').select('*').in('match_id', ids).eq('voided', false).order('seq')) : [];
+  };
+  const act = async (name, args, msg) => {
+    if (busy) return; busy = true;
+    try { await rpc(name, { ...creds, ...args }); if (msg) toast(msg, 'good'); await refresh(); draw(); }
+    catch (err) { toast(errMsg(err), 'bad'); if (/Wrong PIN|Too many/.test(errMsg(err))) { setJudge(null); render(); } }
+    finally { busy = false; }
+  };
+
+  const myReg = () => D.entries.find(e => e.player_id === J.id);
+  const draw = () => {
+    const mine = D.stations.filter(s => s.judges.includes(J.id));
+    if (!selStation || !mine.some(s => s.id === selStation)) selStation = mine[0] ? mine[0].id : null;
+    const me = myReg();
+    const myMatch = me && D.matches.find(m => (m.p1 === me.id || m.p2 === me.id) && m.status !== 'done' && m.p2);
+    main.innerHTML = `<section class="wrap">
+      <div class="row spread"><div><a href="#/judge">← Events</a><h1 style="margin:4px 0 0">${esc(D.ev.name)}</h1></div><span class="muted">${esc(J.name)} · ${esc(J.id)}</span></div>
+      ${myMatch ? `<div class="note ${myMatch.status === 'waiting' ? '' : 'bad'}"><p><b>Your own match ${myMatch.status === 'waiting' ? 'is coming up' : 'is called'}.</b> ${mine.length ? 'Hand your stations to another judge before you play.' : ''}</p></div>` : ''}
+      <div class="tabs">${[['stations', 'My stations'], ['all', 'All stations'], ['decks', 'Deck checks'], ['results', 'Results']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-v="${k}">${l}</button>`).join('')}</div>
+      <div id="jbody"></div></section>`;
+    $$('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
+    const body = $('#jbody');
+    if (view === 'stations') {
+      if (!mine.length) { body.innerHTML = '<p class="muted">You aren\'t covering any station. Open "All stations" to take one.</p>'; return; }
+      body.innerHTML = `<div class="tabs">${mine.map(s => { const busyM = D.matches.find(m => m.station_id === s.id && (m.status === 'queued' || m.status === 'live')); return `<button class="${s.id === selStation ? 'on' : ''}" data-s="${s.id}">Stadium ${s.number}${busyM ? ' •' : ''}</button>`; }).join('')}</div><div id="score"></div>`;
+      $$('[data-s]').forEach(b => b.onclick = () => { selStation = b.dataset.s; sessionStorage.setItem('bf-stn', selStation); draw(); });
+      scoring($('#score'), D.stations.find(s => s.id === selStation));
+    } else if (view === 'all') {
+      body.innerHTML = `<div class="panel scroll"><table class="t"><thead><tr><th>Stadium</th><th>Judges</th><th>Now</th><th></th></tr></thead><tbody>${D.stations.filter(s => s.active).map(s => {
+        const m = D.matches.find(x => x.station_id === s.id && (x.status === 'queued' || x.status === 'live'));
+        const mineS = s.judges.includes(J.id);
+        return `<tr><td><b>${s.number}</b></td><td>${s.judges.map(esc).join(', ') || '<span class="muted">None</span>'}</td><td>${m ? `${esc(regName(D, m.p1))} v ${esc(regName(D, m.p2))}` : '<span class="muted">Free</span>'}</td>
+          <td class="row">${mineS ? `<button class="btn small" data-hand="${s.id}">Hand over</button><button class="btn small ghost" data-leave="${s.id}">Leave</button>` : `<button class="btn small" data-take="${s.id}">Take</button>`}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+      $$('[data-take]').forEach(b => b.onclick = () => act('judge_station', { p_station: b.dataset.take, p_action: 'take' }, 'Station added'));
+      $$('[data-leave]').forEach(b => b.onclick = () => act('judge_station', { p_station: b.dataset.leave, p_action: 'leave' }, 'Left station'));
+      $$('[data-hand]').forEach(b => b.onclick = async () => {
+        const to = await ask('Hand over station', field('h-to', 'Judge\'s player ID', '<input id="h-to" placeholder="BF-0042">'), 'Hand over');
+        if (to) act('judge_station', { p_station: b.dataset.hand, p_action: 'handover', p_to: pickPlayerId(to) || to }, 'Station handed over');
+      });
+    } else if (view === 'decks') deckChecks(body);
+    else results(body);
+  };
+
+  function scoring(el, s) {
+    const ms = D.matches.filter(m => m.station_id === s.id && (m.status === 'queued' || m.status === 'live'));
+    if (!ms.length) { el.innerHTML = `<div class="panel"><h2>Stadium ${s.number} is free</h2><p class="muted">The next match will appear here automatically.</p></div>`; return; }
+    const m = ms[0];
+    const bs = D.battles.filter(b => b.match_id === m.id);
+    const bReg = m.b_side || m.p1, xReg = bReg === m.p1 ? m.p2 : m.p1;
+    const sc = reg => reg === m.p1 ? m.score1 : m.score2;
+    const nb = bs.filter(b => b.finish !== 'misc').length, size = D.ev.settings.deckSize || 3;
+    const won = m.winner;
+    const isMine = [m.p1, m.p2].some(r => (D.reg.get(r) || {}).player_id === J.id);
+    const side = (reg, cls, lbl) => `<div class="side ${cls} ${won === reg ? 'won' : ''}"><div class="sl">${lbl}</div><div class="row spread" style="align-items:flex-end"><div class="nm">${esc(regName(D, reg))}</div><div class="score">${sc(reg)}</div></div>
+      <div class="nextbey">${won ? (won === reg ? 'Winner' : '') : `Launching Bey ${(nb % size) + 1}`}</div>
+      <div class="fins">${['spin', 'over', 'burst', 'extreme'].map(f => `<button data-f="${f}" data-r="${reg}" ${won || isMine ? 'disabled' : ''}>${FIN[f].label}<b>+${FIN[f].pts}</b></button>`).join('')}
+      <button class="misc" data-f="misc" data-r="${reg}" ${won || isMine ? 'disabled' : ''}>+1 Misc</button></div></div>`;
+    el.innerHTML = `<div class="panel">
+      <div class="judge-bar"><div><b>${m.stage === 'cut' ? 'Top cut' : 'Round ' + m.round_no}</b> <small>${esc((D.divisions.find(d => d.id === m.division_id) || {}).name || '')}</small></div>
+        <div class="row"><span class="muted">First to</span><div class="seg" role="group" aria-label="Points to win">${[4, 7].map(t => `<button data-t="${t}" class="${m.target === t ? 'on' : ''}" aria-pressed="${m.target === t}">${t}</button>`).join('')}</div>
+        <button class="btn" data-swap>Swap sides</button></div></div>
+      ${isMine ? '<div class="note bad"><p>You are playing in this match, so you can\'t score it. Hand the station over.</p></div>' : ''}
+      <div class="sides">${side(bReg, 'b', 'B-SIDE (LEFT)')}${side(xReg, 'x', 'X-SIDE (RIGHT)')}</div>
+      <div class="row spread" style="margin-top:14px"><div class="row"><button class="btn" data-undo ${bs.length ? '' : 'disabled'}>Undo</button><button class="btn ghost" data-relaunch>Draw / relaunch</button></div>
+        <button class="btn primary" data-confirm ${won ? '' : 'disabled'}>Confirm result</button></div>
+      <div class="log">${bs.map(b => `<span class="${b.b_side === b.scorer ? 'b' : 'x'}">${b.seq}. ${esc(regName(D, b.scorer).split(' ')[0])} ${FIN[b.finish].label}${b.reason ? ' (' + esc(b.reason) + ')' : ''} +${b.points}</span>`).join('') || 'No battles yet.'}</div>
+      ${ms.length > 1 ? `<p class="muted">${ms.length - 1} more match${ms.length > 2 ? 'es' : ''} waiting at this stadium.</p>` : ''}</div>`;
+    $$('[data-f]', el).forEach(b => b.onclick = async () => {
+      let reason = '';
+      if (b.dataset.f === 'misc') {
+        reason = await ask('Misc point', field('mr', 'Reason', `<select id="mr">${MISC_REASONS.map(r => `<option>${r}</option>`).join('')}</select>`), 'Add point');
+        if (!reason) return;
+      }
+      act('judge_score', { p_match: m.id, p_scorer: b.dataset.r, p_finish: b.dataset.f, p_reason: reason });
+    });
+    $$('[data-t]', el).forEach(b => b.onclick = () => act('judge_set', { p_match: m.id, p_target: +b.dataset.t, p_swap: false }));
+    $('[data-swap]', el).onclick = () => act('judge_set', { p_match: m.id, p_target: null, p_swap: true });
+    $('[data-undo]', el).onclick = () => act('judge_undo', { p_match: m.id });
+    $('[data-relaunch]', el).onclick = () => toast('Draw: nothing recorded. Relaunch the same Beys.');
+    $('[data-confirm]', el).onclick = async () => {
+      const ok = await ask('Confirm result', `<p style="font-size:20px"><b>${esc(regName(D, m.winner))}</b> wins ${Math.max(m.score1, m.score2)}–${Math.min(m.score1, m.score2)}</p><p class="muted">You can correct it later from Results if needed.</p>`, 'Confirm');
+      if (ok) act('judge_confirm', { p_match: m.id }, 'Result confirmed');
+    };
+  }
+
+  function deckChecks(body) {
+    body.innerHTML = `<div class="panel"><form class="row" id="dk"><input id="dk-id" placeholder="Player ID, e.g. BF-0042" style="flex:1;min-width:180px" aria-label="Player ID"><button class="btn primary">Open deck</button><button type="button" class="btn" id="dk-scan">Scan QR</button></form></div>
+      <div class="panel scroll"><h3>Not checked yet</h3>${D.entries.filter(e => e.deck_status !== 'verified' && !e.dropped).map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)} · ${esc(e.player_id)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
+    const open = async pid => {
+      const e = D.entries.find(x => x.player_id === pid);
+      if (!e) return toast('That player isn\'t registered for this event', 'bad');
+      try {
+        const r = await rpc('judge_deck', { ...creds, p_reg: e.id });
+        await DECK.load();
+        const out = $('#dk-out');
+        out.innerHTML = `<div class="panel"><div class="row spread"><h2 style="margin:0">${esc(e.name)} <small>${esc(pid)}</small></h2>${r.deck_status === 'verified' ? `<span class="chip good">Checked by ${esc(r.verified_by)}</span>` : '<span class="chip warn">Not checked</span>'}</div>
+          <p class="muted">Compare each Bey with the parts below. Correct anything that's wrong and give a reason.</p><div id="dk-deck"></div>
+          ${field('dk-note', 'Reason for changes (only if you changed something)', `<input id="dk-note" value="">`)}
+          <button class="btn primary" id="dk-ok">Mark deck as checked</button></div>`;
+        const ed = DECK.editor($('#dk-deck'), r.deck, { banned: D.ev.settings.banned, size: D.ev.settings.deckSize || 3 });
+        $('#dk-ok').onclick = async () => {
+          const deck = ed.get(); const changed = JSON.stringify(deck) !== JSON.stringify(DECK.clean(r.deck));
+          if (ed.problems().some(p => p.kind === 'dup')) return toast('The deck has repeated parts', 'bad');
+          try { await rpc('judge_verify_deck', { ...creds, p_reg: e.id, p_deck: changed ? deck : null, p_note: $('#dk-note').value }); toast('Deck checked and locked', 'good'); await refresh(); draw(); }
+          catch (err) { toast(errMsg(err), 'bad'); }
+        };
+      } catch (err) { toast(errMsg(err), 'bad'); }
+    };
+    $('#dk').onsubmit = ev => { ev.preventDefault(); open(pickPlayerId($('#dk-id').value)); };
+    $('#dk-scan').onclick = async () => { const t = await scanQR(); if (t) open(pickPlayerId(t)); };
+    $$('[data-open]').forEach(b => b.onclick = () => open(b.dataset.open));
+  }
+
+  function results(body) {
+    const done = D.matches.filter(m => m.status === 'done' && m.p2).slice().reverse();
+    body.innerHTML = `<div class="panel">${done.map(m => `<div class="mrow"><span class="muted">${m.stage === 'cut' ? 'Cut' : 'R' + m.round_no}</span><span class="p r ${m.winner === m.p1 ? 'w' : ''}">${esc(regName(D, m.p1))}</span><span class="sc">${m.score1}–${m.score2}</span><span class="p ${m.winner === m.p2 ? 'w' : ''}">${esc(regName(D, m.p2))}</span><span class="st"><button class="btn small ghost" data-reopen="${m.id}">Reopen</button></span></div>`).join('') || '<p class="muted">No confirmed results yet.</p>'}</div>`;
+    $$('[data-reopen]').forEach(b => b.onclick = async () => {
+      const why = await ask('Reopen result', field('ro', 'Reason', '<input id="ro" placeholder="e.g. wrong finish recorded">'), 'Reopen');
+      if (why) { await act('judge_reopen', { p_match: b.dataset.reopen, p_reason: why }, 'Reopened: correct it at its stadium'); view = 'stations'; draw(); }
+    });
+  }
+
+  await refresh(); draw();
+  Live.watch(async () => { if (busy || document.querySelector('.scan') || view === 'decks') return; await refresh(); draw(); }, ['matches', 'battles', 'stations'], 3000);
+};

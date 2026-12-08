@@ -1,0 +1,211 @@
+/* Beyforce — accounts, player profiles, QR IDs, registration with deck and waiver. */
+'use strict';
+
+function authForm(main, after) {
+  let mode = 'in';
+  const draw = () => {
+    main.innerHTML = `<section class="wrap narrow"><h1>${mode === 'in' ? 'Sign in' : 'Create an account'}</h1>
+      <p class="muted">${mode === 'in' ? 'Parents and guardians sign in here to manage their children\'s profiles. Adult players manage their own.' : 'One account can hold several player profiles, for example a parent with three children.'}</p>
+      <form class="panel" id="auth">
+        ${field('a-email', 'Email', '<input id="a-email" type="email" autocomplete="email" required>')}
+        ${field('a-pw', 'Password', `<input id="a-pw" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" minlength="8" required>`, mode === 'up' ? 'At least 8 characters.' : '')}
+        <button class="btn primary">${mode === 'in' ? 'Sign in' : 'Create account'}</button>
+      </form>
+      <p>${mode === 'in' ? 'New here? <a href="#" id="sw">Create an account</a>' : 'Already have an account? <a href="#" id="sw">Sign in</a>'}</p></section>`;
+    $('#sw').onclick = e => { e.preventDefault(); mode = mode === 'in' ? 'up' : 'in'; draw(); };
+    $('#auth').onsubmit = async e => {
+      e.preventDefault();
+      const email = $('#a-email').value.trim(), password = $('#a-pw').value;
+      try {
+        if (mode === 'up') {
+          const { data, error } = await sb.auth.signUp({ email, password });
+          if (error) throw error;
+          if (!data.session) { toast('Check your email to confirm the account, then sign in.'); mode = 'in'; draw(); return; }
+        } else {
+          const { error } = await sb.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+        }
+        await loadAccount(); refreshNav(); after ? after() : render();
+      } catch (err) { toast(errMsg(err), 'bad'); }
+    };
+  };
+  draw();
+}
+
+function playerForm(p) {
+  return `${field('p-first', 'First name', `<input id="p-first" required maxlength="60" value="${esc(p ? p.first_name : '')}" autocomplete="off">`)}
+    ${field('p-last', 'Surname', `<input id="p-last" required maxlength="60" value="${esc(p ? p.last_name : '')}" autocomplete="off">`)}
+    ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" required>', 'Used to place the player in the right age division on each event day.')}
+    ${field('p-pin', p ? 'New PIN (leave blank to keep)' : '4-digit PIN', `<input id="p-pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" ${p ? '' : 'required'} autocomplete="off">`, 'The player uses this with their player ID. Judges use theirs to score.')}
+    ${p ? `<label class="check"><input type="checkbox" id="p-hidden" ${p.hidden ? 'checked' : ''}><span>Hide this player's name on public pages (results still count)</span></label>` : ''}`;
+}
+
+PAGES.account = async (main, [sub, arg]) => {
+  if (!S.user) return authForm(main);
+  await loadAccount();
+  if (sub === 'card') return idCards(main, arg);
+  if (sub === 'player') return editPlayer(main, arg);
+  const regs = S.players.length ? await q(sb.from('registrations').select('id, event_id, player_id, deck, deck_status, checked_in, dropped, created_at').in('player_id', S.players.map(p => p.id)).order('created_at', { ascending: false })) : [];
+  const evs = regs.length ? await q(sb.from('events').select('id, name, event_date, status').in('id', [...new Set(regs.map(r => r.event_id))])) : [];
+  const evById = new Map(evs.map(e => [e.id, e]));
+  await DECK.load();
+  main.innerHTML = `<section class="wrap">
+    <div class="row spread"><h1 style="margin:0">Account</h1><button class="btn ghost small" id="out">Sign out</button></div>
+    <p class="muted">${esc(S.user.email)}${S.account && S.account.is_organiser ? ' · <span class="chip warn">Organiser</span>' : ''}</p>
+    <h2>Players</h2>
+    ${S.players.length ? `<div class="grid">${S.players.map(p => `<div class="panel"><div class="row spread"><div><b style="font-size:18px">${esc(playerName(p))}</b><br><small>${esc(p.id)} · age ${ageOn(p.dob)}</small></div>${p.judge_level ? `<span class="chip judge-badge">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</span>` : ''}</div>
+      <div class="row" style="margin-top:12px"><a class="btn small" href="#/account/card/${p.id}">QR player ID</a><a class="btn small" href="#/next/${p.id}">Next match</a><a class="btn small ghost" href="#/account/player/${p.id}">Edit</a></div></div>`).join('')}</div>` : '<p class="muted">No player profiles yet.</p>'}
+    <details class="panel" ${S.players.length ? '' : 'open'}><summary style="cursor:pointer;font-weight:700">Add a player</summary>
+      <form id="addp" style="margin-top:14px">${playerForm()}<button class="btn primary">Add player</button></form></details>
+    ${S.players.length > 1 ? `<p><a class="btn" href="#/account/card/all">Print all QR player IDs</a></p>` : ''}
+    <h2>Registrations</h2>
+    ${regs.length ? `<div class="panel scroll"><table class="t"><thead><tr><th>Event</th><th>Player</th><th>Deck</th><th></th></tr></thead><tbody>${regs.map(r => {
+      const ev = evById.get(r.event_id) || {}; const p = S.players.find(x => x.id === r.player_id);
+      return `<tr><td><a href="#/event/${r.event_id}">${esc(ev.name || 'Event')}</a><br><small>${fmtDate(ev.event_date)}</small></td><td>${esc(playerName(p))}</td>
+        <td>${r.deck_status === 'verified' ? '<span class="chip good">Checked</span>' : '<span class="chip warn">Not checked</span>'}</td>
+        <td>${r.deck_status !== 'verified' && ev.status !== 'finished' ? `<a class="btn small" href="#/register/${r.event_id}/${r.player_id}">Edit deck</a>` : `<details><summary>Deck</summary>${DECK.html(r.deck)}</details>`}</td></tr>`;
+    }).join('')}</tbody></table></div>` : '<p class="muted">No registrations yet. Open an event to register.</p>'}
+    <h2>Your data</h2>
+    <div class="panel"><p>You can download everything Beyforce holds about your players, or erase a player's personal information from their Edit page.</p>
+    <button class="btn" id="dl">Download my data</button> <a href="#/privacy">How data is used</a></div>
+  </section>`;
+  $('#out').onclick = async () => { await sb.auth.signOut(); S.user = null; refreshNav(); go('#/home'); };
+  $('#addp').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const id = await rpc('create_player', { p_first: $('#p-first').value, p_last: $('#p-last').value, p_dob: $('#p-dob').value, p_pin: $('#p-pin').value });
+      toast(`Player ${id} added`, 'good'); render();
+    } catch (err) { toast(errMsg(err), 'bad'); }
+  };
+  $('#dl').onclick = async () => {
+    const waivers = await q(sb.from('waivers').select('player_id, signer_name, signer_role, wording_version, media_consent, data_consent, signed_at, registration_id'));
+    const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), account: S.account, players: S.players, registrations: regs, waivers }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'beyforce-my-data.json'; a.click();
+  };
+};
+
+async function editPlayer(main, id) {
+  const p = S.players.find(x => x.id === id);
+  if (!p) return go('#/account');
+  main.innerHTML = `<section class="wrap narrow"><a href="#/account">← Account</a><h1>${esc(playerName(p))}</h1><p class="muted">${esc(p.id)}</p>
+    <form class="panel" id="ep">${playerForm(p)}<button class="btn primary">Save</button></form>
+    <div class="panel"><h3>Erase this player</h3><p class="muted">Erases the player's name, date of birth, PIN and waiver signatures for good. Match results stay in brackets as "Player ${esc(p.id)}" so other players' records still add up.</p>
+    <button class="btn danger" id="del">Erase ${esc(p.first_name)}'s profile</button></div></section>`;
+  $('#ep').onsubmit = async e => {
+    e.preventDefault();
+    try { await rpc('update_player', { p_id: id, p_first: $('#p-first').value, p_last: $('#p-last').value, p_pin: $('#p-pin').value, p_hidden: $('#p-hidden').checked }); toast('Saved', 'good'); go('#/account'); }
+    catch (err) { toast(errMsg(err), 'bad'); }
+  };
+  let armed = false;
+  $('#del').onclick = async () => {
+    if (!armed) { armed = true; $('#del').textContent = 'Tap again to erase permanently'; return; }
+    try { await rpc('delete_player', { p_id: id }); toast('Player erased', 'good'); go('#/account'); } catch (err) { toast(errMsg(err), 'bad'); }
+  };
+}
+
+async function idCards(main, which) {
+  const list = which === 'all' ? S.players : S.players.filter(p => p.id === which);
+  main.innerHTML = `<section class="wrap"><div class="row noprint" style="margin-bottom:16px"><a class="btn ghost" href="#/account">← Account</a><button class="btn primary" onclick="print()">Print</button></div>
+    <div class="row" style="align-items:flex-start;gap:20px">${list.map(p => `<div class="idcard"><div class="nm">${esc(playerName(p))}</div>
+      <div style="margin:10px auto">${qrSvg(siteUrl('next/' + p.id), 200)}</div><div class="id">${esc(p.id)}</div>
+      ${p.judge_level ? `<div class="jb">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</div>` : ''}<div style="font-size:12px;margin-top:8px">BEYFORCE PLAYER ID</div></div>`).join('')}</div>
+    <p class="muted noprint" style="margin-top:16px">Show this at check-in and to judges. Scanning it opens the player's next match.</p></section>`;
+}
+
+/* ---------- registration ---------- */
+PAGES.register = async (main, [eventId, playerId, codeArg]) => {
+  const doorCode = playerId === 'code' ? codeArg : ''; if (playerId === 'code') playerId = null;
+  if (!S.user) return authForm(main, () => render());
+  await loadAccount();
+  const ev = await q(sb.from('events').select('*').eq('id', eventId).maybeSingle());
+  if (!ev) throw new Error('Event not found');
+  await DECK.load();
+  const banned = (ev.settings.banned || []).map(Number), size = ev.settings.deckSize || 3;
+  const regs = S.players.length ? await q(sb.from('registrations').select('id, player_id, deck, deck_status').eq('event_id', eventId).in('player_id', S.players.map(p => p.id))) : [];
+  const existing = playerId ? regs.find(r => r.player_id === playerId) : null;
+  const blocking = ev.tier !== 'X3' || ev.settings.blockDeckProblems;
+
+  if (existing) {
+    main.innerHTML = `<section class="wrap narrow"><a href="#/account">← Account</a><h1>Edit deck</h1><p class="muted">${esc(ev.name)} · ${esc(playerId)}</p>
+      <div id="deck"></div><div id="dstat"></div><button class="btn primary" id="save">Save deck</button></section>`;
+    const ed = DECK.editor($('#deck'), existing.deck, { banned, size, onStatus: s => deckStatus(s, blocking) });
+    $('#save').onclick = async () => { try { await rpc('update_deck', { p_reg: existing.id, p_deck: ed.get() }); toast('Deck saved', 'good'); go('#/account'); } catch (err) { toast(errMsg(err), 'bad'); } };
+    return;
+  }
+  if (!['open', 'running'].includes(ev.status)) { main.innerHTML = `<section class="wrap narrow"><h1>${esc(ev.name)}</h1><div class="note"><p>Registration for this event is closed.</p></div></section>`; return; }
+  const free = S.players.filter(p => !regs.some(r => r.player_id === p.id));
+  if (!S.players.length) { main.innerHTML = `<section class="wrap narrow"><h1>Register</h1><div class="note"><p>Add a player profile first.</p></div><a class="btn primary" href="#/account">Add a player</a></section>`; return; }
+  if (!free.length) { main.innerHTML = `<section class="wrap narrow"><h1>Register</h1><div class="note good"><p>All your players are registered for ${esc(ev.name)}.</p></div><a class="btn" href="#/account">Account</a></section>`; return; }
+
+  main.innerHTML = `<section class="wrap narrow"><a href="#/event/${ev.id}">← ${esc(ev.name)}</a><h1>Register</h1>
+    <p class="muted">${esc(ev.name)} · ${fmtDate(ev.event_date)} · ${tierChip(ev.tier)}</p>
+    <form id="reg">
+    <div class="panel"><h2>1. Player</h2>
+      ${field('r-player', 'Player', `<select id="r-player">${free.map(p => `<option value="${p.id}">${esc(playerName(p))} (${p.id}, age ${ageOn(p.dob, ev.event_date)} on the day)</option>`).join('')}</select>`)}
+    </div>
+    <div class="panel"><h2>2. Ticket</h2>
+      <p class="muted">Use the order number from your ticket confirmation and the email you checked out with. If you bought your ticket at the door, enter the door code on your slip.</p>
+      ${field('r-code', 'Order number or door code', `<input id="r-code" required autocomplete="off" placeholder="#1042 or DOOR-XXXX" value="${esc(doorCode || '')}">`)}
+      ${field('r-email', 'Checkout email (not needed for door codes)', `<input id="r-email" type="email" value="${esc(S.user.email)}">`)}
+    </div>
+    <div class="panel"><h2>3. Deck</h2><p class="muted">${size} Beys, no repeating parts.${banned.length ? ' Banned here: ' + banned.map(b => esc(DECK.label({ id: b }))).join(', ') + '.' : ''} A judge checks it at the event.</p>
+      <div id="deck"></div><div id="dstat"></div></div>
+    <div class="panel"><h2>4. Waiver and consent</h2>
+      <div class="waiver-text">${WAIVER.body}</div>
+      <p><small>Wording version ${esc(WAIVER.version)}</small></p>
+      <div id="who"></div>
+      ${field('w-name', 'Full name of the person signing', `<input id="w-name" required value="${esc((S.account && S.account.full_name) || '')}">`)}
+      <label class="lbl">Signature</label><canvas class="sig" id="sig" width="600" height="150" aria-label="Signature pad: draw your signature"></canvas>
+      <div class="row" style="margin:8px 0 14px"><button type="button" class="btn small ghost" id="sig-clear">Clear signature</button></div>
+      <label class="check"><input type="checkbox" id="w-agree"><span>I have read and accept the indemnity (sections 1, 2 and 5).</span></label>
+      <label class="check"><input type="checkbox" id="w-data"><span>I consent to Beyforce keeping the player's details and results as described in section 4.</span></label>
+      <label class="check"><input type="checkbox" id="w-media"><span>Optional: I allow photos and video of the player as described in section 3.</span></label>
+    </div>
+    <button class="btn primary" id="go" style="width:100%">Register</button></form></section>`;
+
+  const ed = DECK.editor($('#deck'), null, { banned, size, onStatus: s => deckStatus(s, blocking) });
+  const whoNote = () => {
+    const p = free.find(x => x.id === $('#r-player').value);
+    const minor = p && ageOn(p.dob) < 18;
+    $('#who').innerHTML = minor ? `<div class="note"><p>${esc(p.first_name)} is under 18, so a parent or legal guardian signs below.</p></div>` : '';
+    return minor;
+  };
+  $('#r-player').onchange = whoNote; whoNote();
+  const pad = sigPad($('#sig')); $('#sig-clear').onclick = () => pad.clear();
+  $('#reg').onsubmit = async e => {
+    e.preventDefault();
+    const deck = ed.get(), probs = ed.problems().filter(p => p.kind !== 'custom');
+    if (ed.incomplete()) return toast('Fill in every Bey in the deck', 'bad');
+    if (blocking && probs.length) return toast('Fix the highlighted parts first', 'bad');
+    if (pad.empty()) return toast('Sign in the signature box', 'bad');
+    if (!$('#w-agree').checked || !$('#w-data').checked) return toast('Tick the indemnity and data boxes to register', 'bad');
+    const minor = whoNote();
+    $('#go').disabled = true;
+    try {
+      await rpc('register_player', { p_event: ev.id, p_player: $('#r-player').value, p_code: $('#r-code').value, p_email: $('#r-email').value, p_deck: deck,
+        p_waiver: { signer_name: $('#w-name').value, signer_role: minor ? 'guardian' : 'self', signature: pad.data(), agree: true, data_consent: true, media_consent: $('#w-media').checked, version: WAIVER.version } });
+      toast('Registered', 'good'); go('#/account');
+    } catch (err) { toast(errMsg(err), 'bad'); $('#go').disabled = false; }
+  };
+};
+
+function deckStatus(s, blocking) {
+  const el = $('#dstat'); if (!el) return;
+  const msgs = [];
+  if (s.dups) msgs.push(`<div class="note bad"><p>${s.dups} repeated part${s.dups > 1 ? 's' : ''}: each part can only be used once in the deck.</p></div>`);
+  if (s.bans) msgs.push(`<div class="note ${blocking ? 'bad' : ''}"><p>${s.bans} banned part${s.bans > 1 ? 's' : ''}.</p></div>`);
+  if (s.customs) msgs.push(`<div class="note"><p>${s.customs} part${s.customs > 1 ? 's aren\'t' : ' isn\'t'} in the parts list. A judge will check ${s.customs > 1 ? 'them' : 'it'}.</p></div>`);
+  if (!s.dups && !s.bans && !s.incomplete) msgs.push('<div class="note good"><p>Deck looks legal.</p></div>');
+  el.innerHTML = msgs.join('');
+}
+
+function sigPad(canvas) {
+  const ctx = canvas.getContext('2d'); let drawing = false, dirty = false, last = null;
+  ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.strokeStyle = '#000';
+  const pos = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height }; };
+  canvas.addEventListener('pointerdown', e => { drawing = true; last = pos(e); canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => { if (!drawing) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; dirty = true; });
+  const end = () => { drawing = false; };
+  canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+  return { clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; }, empty: () => !dirty, data: () => canvas.toDataURL('image/png') };
+}
