@@ -177,3 +177,14 @@ body[data-page=board] .top, body[data-page=board] .foot { display: none; }
 
 .stn.idle { border-top-color: var(--line); }
 h1 .accent, .accent { color: var(--accent); }
+
+/* player search */
+.ac { position: relative; flex: 1; min-width: 200px; }
+.ac > input { width: 100%; }
+.ac-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 10px 30px #000a; }
+.ac-list button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); padding: 12px 14px; font: inherit; cursor: pointer; min-height: 44px; }
+.ac-list button small { color: var(--muted); margin-left: 6px; }
+.ac-list button.on, .ac-list button:hover { background: var(--accent); color: #000; }
+.ac-list button.on small, .ac-list button:hover small { color: #000; }
+.jchip { display: inline-flex; align-items: center; gap: 6px; margin: 2px 4px 2px 0; }
+.jchip button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }

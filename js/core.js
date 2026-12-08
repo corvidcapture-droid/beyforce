@@ -141,3 +141,54 @@ async function scanQR() {
 }
 // Accepts a raw player ID or a Beyforce QR link and returns the player ID.
 const pickPlayerId = text => { const m = String(text || '').toUpperCase().match(/BF-\d{4,}/); return m ? m[0] : ''; };
+
+/* Player search: type a name, nickname or player ID and pick from the list.
+   source(text) returns [{id, name, sub}] (may be async). onPick({id, name}) runs when a player is chosen.
+   A pasted or scanned ID / QR link is picked straight away. */
+const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const matchesText = (t, ...fields) => { const n = norm(t); return !n || fields.some(f => norm(f).includes(n)); };
+function playerSearch(input, source, onPick, opts = {}) {
+  const box = document.createElement('div'); box.className = 'ac-list'; box.hidden = true; box.setAttribute('role', 'listbox');
+  const wrap = document.createElement('div'); wrap.className = 'ac'; input.parentNode.insertBefore(wrap, input); wrap.append(input, box);
+  input.setAttribute('autocomplete', 'off'); input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list');
+  let items = [], active = 0, seq = 0;
+  const pick = it => { box.hidden = true; input.value = opts.keep ? it.name : ''; onPick(it); };
+  const draw = () => {
+    box.hidden = !items.length;
+    box.innerHTML = items.map((it, i) => `<button type="button" role="option" class="${i === active ? 'on' : ''}" data-i="${i}"><b>${esc(it.name)}</b>${it.sub ? ` <small>${esc(it.sub)}</small>` : ''}</button>`).join('');
+    $$('button', box).forEach(b => b.onmousedown = e => { e.preventDefault(); pick(items[+b.dataset.i]); });
+  };
+  const run = async () => {
+    const t = input.value, my = ++seq;
+    if (norm(t).length < (opts.min ?? 1)) { items = []; return draw(); }
+    const r = await source(t); if (my !== seq) return;
+    items = (r || []).slice(0, 8); active = 0; draw();
+  };
+  let timer; input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 150); });
+  input.addEventListener('focus', () => { if (opts.min === 0) run(); });
+  input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 150));
+  input.addEventListener('keydown', async e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) { active = (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; draw(); } }
+    else if (e.key === 'Escape') box.hidden = true;
+    else if (e.key === 'Enter') {
+      e.preventDefault(); clearTimeout(timer);
+      const id = pickPlayerId(input.value);
+      if (!items.length || seq === 0 || id) await run();
+      const exact = id && items.find(it => it.id === id);
+      if (exact || items.length) pick(exact || items[active]);
+      else if (id) pick({ id, name: id });
+      else toast('No player found with that name', 'bad');
+    }
+  });
+  return { set: v => { input.value = v; }, focus: () => input.focus() };
+}
+// Search sources
+const searchList = list => t => { const id = pickPlayerId(t); return list.filter(x => (id && x.id === id) || matchesText(t, x.name, x.alt, x.id)); };
+const searchCards = (filter) => async t => {
+  const id = pickPlayerId(t), w = String(t).replace(/[%,()*]/g, ' ').trim();
+  let qy = sb.from('player_cards').select('id, name, judge_level');
+  qy = id ? qy.eq('id', id) : qy.or(`name.ilike.%${w}%,id.ilike.%${w}%`);
+  if (filter === 'judges') qy = qy.neq('judge_level', '');
+  const r = await q(qy.order('name').limit(8));
+  return r.map(c => ({ id: c.id, name: c.name, sub: c.id }));
+};

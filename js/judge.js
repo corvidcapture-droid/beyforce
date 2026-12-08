@@ -1,4 +1,4 @@
-/* Beyforce — judge app: stations, live scoring, deck checks, corrections. Judges sign in with player ID + PIN. */
+/* Beyforce — judge app: stations, live scoring, deck checks, corrections. Judges sign in with their name (or player ID) + PIN. */
 'use strict';
 
 function modal(html) {
@@ -19,14 +19,17 @@ function ask(title, body, okLabel) {
 PAGES.judge = async (main, [eventId, tab]) => {
   const J = judgeCreds();
   if (!J) {
-    main.innerHTML = `<section class="wrap narrow"><h1>Judge</h1><p class="muted">Sign in with your player ID and PIN. Only profiles marked as judges can score.</p>
-      <form class="panel" id="jl">${field('j-id', 'Player ID', '<input id="j-id" placeholder="BF-0042" autocomplete="off" required>')}
+    main.innerHTML = `<section class="wrap narrow"><h1>Judge</h1><p class="muted">Find your name, then enter your PIN. Only profiles marked as judges can score.</p>
+      <form class="panel" id="jl">${field('j-id', 'Your name', '<input id="j-id" placeholder="Start typing your name or nickname" required>')}
       ${field('j-pin', 'PIN', '<input id="j-pin" type="password" inputmode="numeric" maxlength="4" required>')}
       <div class="row"><button class="btn primary">Sign in</button><button type="button" class="btn" id="j-scan">Scan my QR</button></div></form></section>`;
-    $('#j-scan').onclick = async () => { const t = await scanQR(); if (t) $('#j-id').value = pickPlayerId(t); };
+    let chosen = '';
+    playerSearch($('#j-id'), searchCards('judges'), it => { chosen = it.id; $('#j-pin').focus(); }, { keep: true });
+    $('#j-id').addEventListener('input', () => { chosen = ''; });
+    $('#j-scan').onclick = async () => { const t = await scanQR(); if (t) { chosen = pickPlayerId(t); $('#j-id').value = chosen; $('#j-pin').focus(); } };
     $('#jl').onsubmit = async e => {
       e.preventDefault();
-      try { const id = pickPlayerId($('#j-id').value) || $('#j-id').value; const r = await rpc('judge_login', { p_judge: id, p_pin: $('#j-pin').value }); setJudge({ id: r.id, pin: $('#j-pin').value, name: r.name, level: r.level }); render(); }
+      try { const id = chosen || pickPlayerId($('#j-id').value); if (!id) throw new Error('Pick your name from the list'); const r = await rpc('judge_login', { p_judge: id, p_pin: $('#j-pin').value }); setJudge({ id: r.id, pin: $('#j-pin').value, name: r.name, level: r.level }); render(); }
       catch (err) { toast(errMsg(err), 'bad'); }
     };
     return;
@@ -60,7 +63,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
     const me = myReg();
     const myMatch = me && D.matches.find(m => (m.p1 === me.id || m.p2 === me.id) && m.status !== 'done' && m.p2);
     main.innerHTML = `<section class="wrap">
-      <div class="row spread"><div><a href="#/judge">← Events</a><h1 style="margin:4px 0 0">${esc(D.ev.name)}</h1></div><span class="muted">${esc(J.name)} · ${esc(J.id)}</span></div>
+      <div class="row spread"><div><a href="#/judge">← Events</a><h1 style="margin:4px 0 0">${esc(D.ev.name)}</h1></div><span class="muted">${esc(J.name)}</span></div>
       ${myMatch ? `<div class="note ${myMatch.status === 'waiting' ? '' : 'bad'}"><p><b>Your own match ${myMatch.status === 'waiting' ? 'is coming up' : 'is called'}.</b> ${mine.length ? 'Hand your stations to another judge before you play.' : ''}</p></div>` : ''}
       <div class="tabs">${[['stations', 'My stations'], ['all', 'All stations'], ['decks', 'Deck checks'], ['results', 'Results']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-v="${k}">${l}</button>`).join('')}</div>
       <div id="jbody"></div></section>`;
@@ -75,14 +78,16 @@ PAGES.judge = async (main, [eventId, tab]) => {
       body.innerHTML = `<div class="panel scroll"><table class="t"><thead><tr><th>Stadium</th><th>Judges</th><th>Now</th><th></th></tr></thead><tbody>${D.stations.filter(s => s.active).map(s => {
         const m = D.matches.find(x => x.station_id === s.id && (x.status === 'queued' || x.status === 'live'));
         const mineS = s.judges.includes(J.id);
-        return `<tr><td><b>${s.number}</b></td><td>${s.judges.map(esc).join(', ') || '<span class="muted">None</span>'}</td><td>${m ? `${esc(regName(D, m.p1))} v ${esc(regName(D, m.p2))}` : '<span class="muted">Free</span>'}</td>
+        return `<tr><td><b>${s.number}</b></td><td>${s.judges.map(j => esc(judgeName(D, j))).join(', ') || '<span class="muted">None</span>'}</td><td>${m ? `${esc(regName(D, m.p1))} v ${esc(regName(D, m.p2))}` : '<span class="muted">Free</span>'}</td>
           <td class="row">${mineS ? `<button class="btn small" data-hand="${s.id}">Hand over</button><button class="btn small ghost" data-leave="${s.id}">Leave</button>` : `<button class="btn small" data-take="${s.id}">Take</button>`}</td></tr>`;
       }).join('')}</tbody></table></div>`;
       $$('[data-take]').forEach(b => b.onclick = () => act('judge_station', { p_station: b.dataset.take, p_action: 'take' }, 'Station added'));
       $$('[data-leave]').forEach(b => b.onclick = () => act('judge_station', { p_station: b.dataset.leave, p_action: 'leave' }, 'Left station'));
       $$('[data-hand]').forEach(b => b.onclick = async () => {
-        const to = await ask('Hand over station', field('h-to', 'Judge\'s player ID', '<input id="h-to" placeholder="BF-0042">'), 'Hand over');
-        if (to) act('judge_station', { p_station: b.dataset.hand, p_action: 'handover', p_to: pickPlayerId(to) || to }, 'Station handed over');
+        const m = modal(`<h2>Hand over stadium ${(D.stations.find(x => x.id === b.dataset.hand) || {}).number}</h2>${field('h-to', 'Judge taking over', '<input id="h-to" placeholder="Type their name">')}<button class="btn ghost" data-no>Cancel</button>`);
+        $('[data-no]', m.el).onclick = m.close;
+        playerSearch($('#h-to', m.el), async t => (await searchCards('judges')(t)).filter(x => x.id !== J.id), it => { m.close(); act('judge_station', { p_station: b.dataset.hand, p_action: 'handover', p_to: it.id }, `Stadium handed to ${it.name}`); }, { min: 0 });
+        $('#h-to', m.el).focus();
       });
     } else if (view === 'decks') deckChecks(body);
     else results(body);
@@ -131,16 +136,17 @@ PAGES.judge = async (main, [eventId, tab]) => {
   }
 
   function deckChecks(body) {
-    body.innerHTML = `<div class="panel"><form class="row" id="dk"><input id="dk-id" placeholder="Player ID, e.g. BF-0042" style="flex:1;min-width:180px" aria-label="Player ID"><button class="btn primary">Open deck</button><button type="button" class="btn" id="dk-scan">Scan QR</button></form></div>
-      <div class="panel scroll"><h3>Not checked yet</h3>${D.entries.filter(e => e.deck_status !== 'verified' && !e.dropped).map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)} · ${esc(e.player_id)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
+    body.innerHTML = `<div class="panel"><div class="row" id="dk"><input id="dk-id" placeholder="Find a player: name, nickname or ID" aria-label="Find a player's deck"><button type="button" class="btn" id="dk-scan">Scan QR</button></div></div>
+      <div class="panel scroll"><h3>Not checked yet</h3>${D.entries.filter(e => e.deck_status !== 'verified' && !e.dropped).map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
     const open = async pid => {
       const e = D.entries.find(x => x.player_id === pid);
       if (!e) return toast('That player isn\'t registered for this event', 'bad');
       try {
         const r = await rpc('judge_deck', { ...creds, p_reg: e.id });
         await DECK.load();
+        if (r.verified_by && !D.judgeNames.has(r.verified_by)) { const c = await q(sb.from('player_cards').select('id, name').eq('id', r.verified_by).maybeSingle()); if (c) D.judgeNames.set(c.id, c.name); }
         const out = $('#dk-out');
-        out.innerHTML = `<div class="panel"><div class="row spread"><h2 style="margin:0">${esc(e.name)} <small>${esc(pid)}</small></h2>${r.deck_status === 'verified' ? `<span class="chip good">Checked by ${esc(r.verified_by)}</span>` : '<span class="chip warn">Not checked</span>'}</div>
+        out.innerHTML = `<div class="panel"><div class="row spread"><h2 style="margin:0">${esc(e.name)}</h2>${r.deck_status === 'verified' ? `<span class="chip good">Checked by ${esc(judgeName(D, r.verified_by))}</span>` : '<span class="chip warn">Not checked</span>'}</div>
           <p class="muted">Compare each Bey with the parts below. Correct anything that's wrong and give a reason.</p><div id="dk-deck"></div>
           ${field('dk-note', 'Reason for changes (only if you changed something)', `<input id="dk-note" value="">`)}
           <button class="btn primary" id="dk-ok">Mark deck as checked</button></div>`;
@@ -153,7 +159,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
         };
       } catch (err) { toast(errMsg(err), 'bad'); }
     };
-    $('#dk').onsubmit = ev => { ev.preventDefault(); open(pickPlayerId($('#dk-id').value)); };
+    playerSearch($('#dk-id'), searchList(D.entries.filter(e => !e.dropped).map(e => ({ id: e.player_id, name: e.name, sub: e.deck_status === 'verified' ? 'checked' : '' }))), it => open(it.id));
     $('#dk-scan').onclick = async () => { const t = await scanQR(); if (t) open(pickPlayerId(t)); };
     $$('[data-open]').forEach(b => b.onclick = () => open(b.dataset.open));
   }

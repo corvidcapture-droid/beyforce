@@ -82,6 +82,10 @@ async function adminEvent(main, id, tab) {
     D = await loadEvent(id);
     D.regs = await q(sb.from('registrations').select('*').eq('event_id', id));
     D.tickets = await q(sb.from('tickets').select('*').eq('event_id', id).order('created_at'));
+    const pids = D.regs.map(r => r.player_id);
+    const vids = [...new Set(D.regs.map(r => r.deck_verified_by).filter(v => /^BF-/.test(v || '')))].filter(v => !D.judgeNames.has(v));
+    if (vids.length) (await q(sb.from('player_cards').select('id, name').in('id', vids))).forEach(c => D.judgeNames.set(c.id, c.name));
+    D.people = new Map((pids.length ? await q(sb.from('players').select('id, first_name, last_name, nickname').in('id', pids)) : []).map(p => [p.id, p]));
     if (!div && D.divisions[0]) div = D.divisions[0].id;
   };
   await load();
@@ -105,7 +109,7 @@ async function adminEvent(main, id, tab) {
         <button class="btn" id="fill">Send waiting matches to free stadiums</button></div>
       <div class="grid">${D.stations.filter(s => s.active).map(s => {
         const m = live.find(x => x.station_id === s.id); const mins = m ? minsSince(m.started_at || m.updated_at) : 0;
-        return `<div class="panel"><div class="row spread"><b>Stadium ${s.number}</b><small>${s.judges.length ? esc(s.judges.join(', ')) : '<span style="color:#fca5a5">No judge</span>'}</small></div>
+        return `<div class="panel"><div class="row spread"><b>Stadium ${s.number}</b><small>${s.judges.length ? esc(s.judges.map(j => judgeName(D, j)).join(', ')) : '<span style="color:#fca5a5">No judge</span>'}</small></div>
           ${m ? `<p style="margin:8px 0 0">${esc(regName(D, m.p1))} <b>${m.score1}–${m.score2}</b> ${esc(regName(D, m.p2))}</p><small class="${mins >= 15 ? 'late' : ''}" style="${mins >= 15 ? 'color:#fca5a5' : ''}">${m.status === 'live' ? `Live · ${mins} min` : 'Called, not started'}${mins >= 15 ? ' · running long' : ''}</small>` : '<p class="muted" style="margin:8px 0 0">Free</p>'}</div>`;
       }).join('') || '<p class="muted">No stadiums set up yet. Add them under Stations.</p>'}</div>
       <p class="muted">${waiting.length} match${waiting.length === 1 ? '' : 'es'} waiting for a stadium · ${D.matches.filter(m => m.status === 'done' && m.p2).length} confirmed</p>`;
@@ -115,11 +119,11 @@ async function adminEvent(main, id, tab) {
 
   function players(el) {
     const rows = D.regs.map(r => ({ r, e: D.entries.find(x => x.id === r.id) || {} })).sort((a, b) => String(a.e.name).localeCompare(String(b.e.name)));
-    el.innerHTML = `<div class="panel"><form class="row" id="ci"><input id="ci-id" placeholder="Scan or type a player ID to check in" style="flex:1;min-width:200px" aria-label="Player ID"><button class="btn primary">Check in</button><button type="button" class="btn" id="ci-scan">Scan QR</button></form>
+    el.innerHTML = `<div class="panel"><div class="row" id="ci"><input id="ci-id" placeholder="Check in: type a name, nickname or player ID" aria-label="Find a player to check in"><button type="button" class="btn" id="ci-scan">Scan QR</button></div>
       <p class="muted" style="margin:10px 0 0">${D.regs.filter(r => r.checked_in).length} of ${D.regs.length} checked in · ${D.regs.filter(r => r.deck_status === 'verified').length} decks checked</p></div>
       <div class="panel scroll"><table class="t"><thead><tr><th>Player</th><th>Division</th><th>Deck</th><th>Here</th><th>Dropped</th><th></th></tr></thead><tbody>
       ${rows.map(({ r, e }) => `<tr><td>${esc(e.name || r.player_id)}<br><small>${esc(r.player_id)}</small></td><td>${esc((D.divisions.find(d => d.id === r.division_id) || {}).name || '')}</td>
-        <td>${r.deck_status === 'verified' ? `<span class="chip good">Checked · ${esc(r.deck_verified_by || '')}</span>` : '<span class="chip warn">Not checked</span>'}<details><summary><small>View</small></summary>${DECK.html(r.deck)}${r.deck_note ? `<small>Note: ${esc(r.deck_note)}</small>` : ''}</details></td>
+        <td>${r.deck_status === 'verified' ? `<span class="chip good">Checked · ${esc(judgeName(D, r.deck_verified_by || ''))}</span>` : '<span class="chip warn">Not checked</span>'}<details><summary><small>View</small></summary>${DECK.html(r.deck)}${r.deck_note ? `<small>Note: ${esc(r.deck_note)}</small>` : ''}</details></td>
         <td><input type="checkbox" data-ci="${r.id}" ${r.checked_in ? 'checked' : ''} aria-label="Checked in"></td>
         <td><input type="checkbox" data-drop="${r.id}" ${r.dropped ? 'checked' : ''} aria-label="Dropped"></td>
         <td><button class="btn small ghost" data-wv="${r.id}">Waiver</button></td></tr>`).join('')}</tbody></table></div>`;
@@ -129,7 +133,10 @@ async function adminEvent(main, id, tab) {
       await q(sb.from('registrations').update({ checked_in: true }).eq('id', r.id));
       toast(`${(D.entries.find(x => x.id === r.id) || {}).name || pid} checked in${r.deck_status === 'verified' ? '' : '. Deck not checked yet.'}`, 'good'); reload();
     };
-    $('#ci').onsubmit = e => { e.preventDefault(); checkIn(pickPlayerId($('#ci-id').value)); };
+    const ciList = D.regs.map(r => { const e = D.entries.find(x => x.id === r.id) || {}, p = (D.people || new Map()).get(r.player_id) || {};
+      return { id: r.player_id, name: e.name || r.player_id, alt: [p.first_name, p.last_name, p.nickname].filter(Boolean).join(' '), sub: (r.checked_in ? 'checked in · ' : '') + ([p.first_name, p.last_name].filter(Boolean).join(' ') !== e.name ? [p.first_name, p.last_name].filter(Boolean).join(' ') : '') }; });
+    playerSearch($('#ci-id'), searchList(ciList), it => checkIn(it.id));
+    $('#ci-id').focus();
     $('#ci-scan').onclick = async () => { const t = await scanQR(); if (t) checkIn(pickPlayerId(t)); };
     $$('[data-ci]').forEach(c => c.onchange = async () => { await q(sb.from('registrations').update({ checked_in: c.checked }).eq('id', c.dataset.ci)); reload(); });
     $$('[data-drop]').forEach(c => c.onchange = async () => { await q(sb.from('registrations').update({ dropped: c.checked }).eq('id', c.dataset.drop)); toast(c.checked ? 'Dropped: won\'t be paired again' : 'Back in', 'good'); reload(); });
@@ -186,8 +193,8 @@ async function adminEvent(main, id, tab) {
 
   function stations(el) {
     el.innerHTML = `<div class="panel"><div class="row"><input id="s-n" type="number" min="1" max="30" value="${Math.max(D.stations.length, 7)}" style="width:100px" aria-label="Number of stadiums"><button class="btn" id="s-set">Set number of stadiums</button></div></div>
-      <div class="panel scroll"><table class="t"><thead><tr><th>Stadium</th><th>Judges (player IDs, comma separated)</th><th>In use</th></tr></thead><tbody>
-      ${D.stations.map(s => `<tr><td><b>${s.number}</b></td><td><input data-j="${s.id}" value="${esc(s.judges.join(', '))}" aria-label="Judges for stadium ${s.number}"></td><td><input type="checkbox" data-act="${s.id}" ${s.active ? 'checked' : ''} aria-label="Stadium ${s.number} in use"></td></tr>`).join('')}</tbody></table>
+      <div class="panel scroll"><table class="t"><thead><tr><th>Stadium</th><th>Judges</th><th>In use</th></tr></thead><tbody>
+      ${D.stations.map(s => `<tr><td><b>${s.number}</b></td><td>${s.judges.map(j => `<span class="chip jchip">${esc(judgeName(D, j))}<button data-jrm="${s.id}" data-jid="${esc(j)}" aria-label="Remove ${esc(judgeName(D, j))}">×</button></span>`).join('')}<input data-j="${s.id}" placeholder="Add a judge by name" aria-label="Add a judge to stadium ${s.number}" style="margin-top:6px"></td><td><input type="checkbox" data-act="${s.id}" ${s.active ? 'checked' : ''} aria-label="Stadium ${s.number} in use"></td></tr>`).join('')}</tbody></table>
       <p class="muted">A judge can cover several stadiums. Judges can also take, leave and hand over stadiums themselves from the Judge page.</p></div>`;
     $('#s-set').onclick = async () => {
       const n = Math.min(30, Math.max(1, +$('#s-n').value)); const have = D.stations.map(s => s.number);
@@ -196,10 +203,9 @@ async function adminEvent(main, id, tab) {
       for (const s of D.stations) await q(sb.from('stations').update({ active: s.number <= n }).eq('id', s.id));
       toast('Stadiums updated', 'good'); reload();
     };
-    $$('[data-j]').forEach(i => i.onchange = async () => {
-      const ids = i.value.split(/[\s,]+/).map(pickPlayerId).filter(Boolean);
-      await q(sb.from('stations').update({ judges: ids }).eq('id', i.dataset.j)); toast('Judges saved', 'good'); await rpc('assign_stations', { p_event: id }); reload();
-    });
+    const setJudges = async (sid, ids) => { await q(sb.from('stations').update({ judges: ids }).eq('id', sid)); toast('Judges saved', 'good'); await rpc('assign_stations', { p_event: id }); reload(); };
+    $$('[data-j]').forEach(i => playerSearch(i, searchCards('judges'), it => { const st = D.stations.find(x => x.id === i.dataset.j); if (!st.judges.includes(it.id)) setJudges(st.id, [...st.judges, it.id]); }, { min: 0 }));
+    $$('[data-jrm]').forEach(b => b.onclick = () => { const st = D.stations.find(x => x.id === b.dataset.jrm); setJudges(st.id, st.judges.filter(j => j !== b.dataset.jid)); });
     $$('[data-act]').forEach(c => c.onchange = async () => { await q(sb.from('stations').update({ active: c.checked }).eq('id', c.dataset.act)); reload(); });
   }
 
@@ -271,7 +277,10 @@ async function adminEvent(main, id, tab) {
 
   async function log(el) {
     const rows = await q(sb.from('audit_log').select('*').eq('event_id', id).order('at', { ascending: false }).limit(200));
-    el.innerHTML = `<div class="panel scroll"><table class="t"><thead><tr><th>Time</th><th>Who</th><th>What</th></tr></thead><tbody>${rows.map(r => `<tr><td>${fmtTime(r.at)}</td><td>${esc(r.actor)}</td><td>${esc(r.action.replace(/_/g, ' '))} <small>${esc(Object.entries(r.detail || {}).filter(([k]) => ['reason', 'note', 'to', 'station'].includes(k)).map(([k, v]) => k + ': ' + v).join(' · '))}</small></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing logged yet.</td></tr>'}</tbody></table></div>`;
+    const ids = [...new Set(rows.flatMap(r => [r.actor, (r.detail || {}).to]).filter(v => /^BF-\d+$/.test(v || '')))];
+    const nm = new Map((ids.length ? await q(sb.from('player_cards').select('id, name').in('id', ids)) : []).map(c => [c.id, c.name]));
+    const who = v => nm.get(v) || v;
+    el.innerHTML = `<div class="panel scroll"><table class="t"><thead><tr><th>Time</th><th>Who</th><th>What</th></tr></thead><tbody>${rows.map(r => `<tr><td>${fmtTime(r.at)}</td><td>${esc(who(r.actor))}</td><td>${esc(r.action.replace(/_/g, ' '))} <small>${esc(Object.entries(r.detail || {}).filter(([k]) => ['reason', 'note', 'to', 'station'].includes(k)).map(([k, v]) => k + ': ' + (k === 'to' ? who(v) : v)).join(' · '))}</small></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing logged yet.</td></tr>'}</tbody></table></div>`;
   }
 
   draw();
@@ -338,13 +347,22 @@ async function adminParts(main) {
 }
 
 async function adminJudges(main) {
-  const list = await q(sb.from('players').select('id, first_name, last_name, judge_level').neq('judge_level', '').order('id'));
+  const list = await q(sb.from('players').select('id, first_name, last_name, nickname, judge_level').neq('judge_level', '').order('first_name'));
   main.innerHTML = `<section class="wrap narrow"><a href="#/admin">← Admin</a><h1>Judges</h1>
-    <div class="panel"><form class="row" id="jf"><input id="jf-id" placeholder="Player ID" required style="flex:1;min-width:140px" aria-label="Player ID"><select id="jf-l" style="width:auto" aria-label="Level"><option value="judge">Judge</option><option value="head">Head judge</option><option value="">Not a judge</option></select><button class="btn primary">Save</button></form></div>
-    <div class="panel">${list.map(p => `<div class="row spread" style="padding:8px 0;border-bottom:1px solid var(--line)"><span>${esc(p.first_name)} ${esc(p.last_name)} <small>${esc(p.id)}</small></span><span class="chip judge-badge">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</span></div>`).join('') || '<p class="muted">No judges yet.</p>'}</div></section>`;
+    <div class="panel"><p class="muted" style="margin-top:0">Find the player by name, nickname or player ID, pick a level, then save.</p><form class="row" id="jf"><input id="jf-id" placeholder="Type a name" required aria-label="Player"><select id="jf-l" style="width:auto" aria-label="Level"><option value="judge">Judge</option><option value="head">Head judge</option><option value="">Not a judge</option></select><button class="btn primary">Save</button></form></div>
+    <div class="panel">${list.map(p => `<div class="row spread" style="padding:8px 0;border-bottom:1px solid var(--line)"><span>${esc(p.first_name)} ${esc(p.last_name)}${p.nickname ? ` <span class="chip">${esc(p.nickname)}</span>` : ''}</span><span class="chip judge-badge">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</span></div>`).join('') || '<p class="muted">No judges yet.</p>'}</div></section>`;
+  let chosen = '';
+  playerSearch($('#jf-id'), async t => {
+    const id = pickPlayerId(t), w = String(t).replace(/[%,()*]/g, ' ').trim();
+    const r = await q((id ? sb.from('players').select('id, first_name, last_name, nickname').eq('id', id) : sb.from('players').select('id, first_name, last_name, nickname').or(['first_name', 'last_name', 'nickname', 'id'].map(c => `${c}.ilike.%${w}%`).join(','))).limit(8));
+    const words = norm(t).split(/\s+/);
+    return r.filter(p => words.every(x => matchesText(x, p.first_name, p.last_name, p.nickname, p.id))).map(p => ({ id: p.id, name: `${p.first_name} ${p.last_name}`, sub: [p.nickname, p.id].filter(Boolean).join(' · ') }));
+  }, it => { chosen = it.id; }, { keep: true });
+  $('#jf-id').addEventListener('input', () => { chosen = ''; });
   $('#jf').onsubmit = async e => {
     e.preventDefault();
-    const pid = pickPlayerId($('#jf-id').value);
+    const pid = chosen || pickPlayerId($('#jf-id').value);
+    if (!pid) return toast('Pick a player from the list', 'bad');
     try { const r = await q(sb.from('players').update({ judge_level: $('#jf-l').value }).eq('id', pid).select('id')); if (!r.length) throw new Error('No player with that ID'); toast('Saved', 'good'); render(); }
     catch (err) { toast(errMsg(err), 'bad'); }
   };

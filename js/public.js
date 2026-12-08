@@ -14,8 +14,12 @@ async function loadEvent(id) {
   const reg = new Map(entries.map(e => [e.id, e]));
   const roundById = new Map(rounds.map(r => [r.id, r]));
   for (const m of matches) { const r = roundById.get(m.round_id); m.stage = r ? r.stage : 'swiss'; m.round_no = r ? r.number : 0; }
-  return { ev, divisions, stations, rounds, matches, entries, reg, roundById };
+  const jids = [...new Set(stations.flatMap(s => s.judges))];
+  const jc = jids.length ? await q(sb.from('player_cards').select('id, name').in('id', jids)) : [];
+  const judgeNames = new Map(jc.map(c => [c.id, c.name]));
+  return { ev, divisions, stations, rounds, matches, entries, reg, roundById, judgeNames };
 }
+const judgeName = (D, id) => (D.judgeNames && D.judgeNames.get(id)) || id;
 const regName = (D, id) => id ? ((D.reg.get(id) || {}).name || 'Withdrawn player') : 'Bye';
 
 /* ---------- home ---------- */
@@ -115,7 +119,7 @@ PAGES.board = async (main, [id]) => {
     main.innerHTML = `<div class="board"><div class="board-head"><h1>${esc(D.ev.name)}</h1><span class="muted">${fmtTime(new Date())} · ${esc(D.ev.region)}</span></div>
       <div class="board-grid">${D.stations.filter(s => s.active).map(s => {
         const m = D.matches.find(x => x.station_id === s.id && (x.status === 'queued' || x.status === 'live'));
-        if (!m) return `<div class="stn idle"><div class="no">STADIUM ${s.number}</div><div class="vs"><span class="pl">Free</span></div><div class="meta"><span>${s.judges.length ? 'Judge ' + s.judges.join(', ') : 'No judge'}</span></div></div>`;
+        if (!m) return `<div class="stn idle"><div class="no">STADIUM ${s.number}</div><div class="vs"><span class="pl">Free</span></div><div class="meta"><span>${s.judges.length ? 'Judge ' + esc(s.judges.map(j => judgeName(D, j)).join(', ')) : 'No judge'}</span></div></div>`;
         const b1 = (m.b_side || m.p1) === m.p1;
         const L = b1 ? [m.p1, m.score1] : [m.p2, m.score2], R = b1 ? [m.p2, m.score2] : [m.p1, m.score1];
         const div = D.divisions.find(d => d.id === m.division_id);
@@ -165,16 +169,16 @@ PAGES.next = async (main, [pid]) => {
         ${me && ev.status === 'running' ? `<p>Record ${me.wins}–${me.losses} · ${me.rank}${['th', 'st', 'nd', 'rd'][(me.rank % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][me.rank % 100] || 'th'} in ${esc((D.divisions.find(d => d.id === reg.division_id) || {}).name || '')}</p>` : ''}
         <a href="#/event/${ev.id}/matches">All matches</a></div>`;
     }
-    out.innerHTML = `<h2>${esc(card.name)} <small>${esc(pid)}</small></h2>` + html;
+    out.innerHTML = `<h2>${esc(card.name)}</h2>` + html;
   };
   main.innerHTML = `<section class="wrap narrow"><h1>My next match</h1>
-    <p class="muted">Enter a player ID or scan a player's QR code. The page updates by itself.</p>
-    <form class="row" id="nm-form"><input id="nm-id" aria-label="Player ID" placeholder="BF-0042" value="${esc(pid)}" style="flex:1;min-width:160px"><button class="btn primary">Show</button><button class="btn" type="button" id="nm-scan">Scan QR</button></form>
-    ${own.length ? `<div class="row" style="margin-top:10px">${S.players.map(p => `<button class="btn small" data-me="${p.id}">${esc(p.first_name)}</button>`).join('')}</div>` : ''}
+    <p class="muted">Search for your name or nickname, or scan your QR code. The page updates by itself.</p>
+    <div class="row"><input id="nm-id" aria-label="Your name or nickname" placeholder="Start typing your name"><button class="btn" type="button" id="nm-scan">Scan QR</button></div>
+    ${own.length ? `<div class="row" style="margin-top:10px">${S.players.map(p => `<button class="btn small" data-me="${p.id}">${esc(shownName(p))}</button>`).join('')}</div>` : ''}
     <div id="nm-out" style="margin-top:16px"></div></section>`;
-  $('#nm-form').onsubmit = e => { e.preventDefault(); pid = pickPlayerId($('#nm-id').value); if (!pid) return toast('Enter an ID like BF-0042', 'bad'); show(); };
-  $('#nm-scan').onclick = async () => { const t = await scanQR(); if (t) { pid = pickPlayerId(t); $('#nm-id').value = pid; show(); } };
-  $$('[data-me]').forEach(b => b.onclick = () => { pid = b.dataset.me; $('#nm-id').value = pid; show(); });
+  playerSearch($('#nm-id'), searchCards(), it => { pid = it.id; show(); });
+  $('#nm-scan').onclick = async () => { const t = await scanQR(); if (t) { pid = pickPlayerId(t); show(); } };
+  $$('[data-me]').forEach(b => b.onclick = () => { pid = b.dataset.me; show(); });
   if (pid) { await show(); Live.watch(show, ['matches'], 6000); }
 };
 
