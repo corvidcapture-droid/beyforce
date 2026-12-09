@@ -49,11 +49,12 @@ function playerForm(p) {
     ${field('p-last', 'Surname', `<input id="p-last" required maxlength="60" value="${esc(p ? p.last_name : '')}" autocomplete="off">`)}
     ${field('p-nick', 'Nickname (optional)', `<input id="p-nick" maxlength="24" value="${esc(p ? p.nickname || '' : '')}" autocomplete="off" placeholder="e.g. DranMaster">`, '<span id="p-nick-msg">2 to 24 characters. Every nickname is unique.</span>')}
     <fieldset class="field" style="border:0;padding:0;margin:0 0 14px"><legend class="lbl" style="padding:0">Name shown in tournaments</legend>
-      <label class="check"><input type="radio" name="p-show" value="name" ${p && p.show_nickname ? '' : 'checked'}><span>Real name</span></label>
-      <label class="check"><input type="radio" name="p-show" value="nick" ${p && p.show_nickname ? 'checked' : ''}><span>Nickname</span></label></fieldset>
+      <label class="check"><input type="radio" name="p-show" value="name" ${!p || (!p.hidden && !p.show_nickname) ? 'checked' : ''}><span>Real name${p && ageOn(p.dob) < 18 ? ' (first name and initial)' : ''}</span></label>
+      <label class="check"><input type="radio" name="p-show" value="nick" ${p && !p.hidden && p.show_nickname ? 'checked' : ''}><span>Nickname</span></label>
+      <label class="check"><input type="radio" name="p-show" value="hidden" ${p && p.hidden ? 'checked' : ''}><span>Neither: show only "Player ${p ? esc(p.id) : 'number'}"</span></label></fieldset>
     ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}" required>', 'Used to place the player in the right age division on each event day.')}
     ${field('p-pin', p ? 'New PIN (leave blank to keep)' : '4-digit PIN', `<input id="p-pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" ${p ? '' : 'required'} autocomplete="off">`, 'The player uses this with their name. Judges use theirs to score.')}
-    ${p ? `<label class="check"><input type="checkbox" id="p-hidden" ${p.hidden ? 'checked' : ''}><span>Hide this player's name on public pages (results still count)</span></label>` : ''}`;
+`;
 }
 
 PAGES.account = async (main, [sub, arg]) => {
@@ -94,6 +95,7 @@ PAGES.account = async (main, [sub, arg]) => {
       if ($('#p-nick').value.trim() && await rpc('nickname_taken', { p_nickname: $('#p-nick').value.trim(), p_except: null })) throw new Error('That nickname is taken. Try another.');
       const id = await rpc('create_player', { p_first: $('#p-first').value, p_last: $('#p-last').value, p_dob: $('#p-dob').value, p_pin: $('#p-pin').value });
       if ($('#p-nick').value.trim()) await saveNickname(id);
+      if (($('input[name=p-show]:checked') || {}).value === 'hidden') await rpc('update_player', { p_id: id, p_first: $('#p-first').value, p_last: $('#p-last').value, p_pin: '', p_hidden: true });
       toast(`Player ${id} added`, 'good'); render();
     } catch (err) { toast(errMsg(err), 'bad'); }
   };
@@ -113,7 +115,7 @@ async function editPlayer(main, id) {
     <button class="btn danger" id="del">Erase ${esc(p.first_name)}'s profile</button></div></section>`;
   $('#ep').onsubmit = async e => {
     e.preventDefault();
-    try { await saveNickname(id); await rpc('update_player', { p_id: id, p_first: $('#p-first').value, p_last: $('#p-last').value, p_pin: $('#p-pin').value, p_hidden: $('#p-hidden').checked }); toast('Saved', 'good'); go('#/account'); }
+    try { await saveNickname(id); await rpc('update_player', { p_id: id, p_first: $('#p-first').value, p_last: $('#p-last').value, p_pin: $('#p-pin').value, p_hidden: ($('input[name=p-show]:checked') || {}).value === 'hidden' }); toast('Saved', 'good'); go('#/account'); }
     catch (err) { toast(errMsg(err), 'bad'); }
   };
   wireNickname(id);
