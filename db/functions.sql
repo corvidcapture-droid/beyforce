@@ -360,5 +360,27 @@ grant execute on function public.judge_login, public.judge_deck, public.judge_ve
   public.judge_undo, public.judge_set, public.judge_confirm, public.judge_reopen to anon, authenticated;
 grant execute on function public.assign_stations to authenticated;
 
+create or replace function public.admin_set_result(p_match uuid, p_score1 int, p_score2 int, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.matches; v_target int;
+begin
+  if not public.is_organiser() then raise exception 'Only organisers can enter results' using errcode = 'P0001'; end if;
+  select * into m from public.matches where id = p_match for update;
+  if not found then raise exception 'Match not found' using errcode = 'P0001'; end if;
+  if m.p2 is null then raise exception 'This is a bye' using errcode = 'P0001'; end if;
+  if coalesce(trim(p_reason), '') = '' then raise exception 'Give a reason' using errcode = 'P0001'; end if;
+  v_target := m.target;
+  if p_score1 < 0 or p_score2 < 0 or p_score1 = p_score2 or greatest(p_score1, p_score2) < v_target or greatest(p_score1, p_score2) > v_target + 2 then
+    raise exception 'The winner needs % to % points and the scores can''t be level', v_target, v_target + 2 using errcode = 'P0001'; end if;
+  update public.matches set score1 = p_score1, score2 = p_score2, winner = case when p_score1 > p_score2 then p1 else p2 end,
+    status = 'done', confirmed_by = 'organiser', confirmed_at = now(), updated_at = now() where id = p_match;
+  insert into public.audit_log (event_id, actor, action, detail) values (m.event_id,
+    coalesce((select email from public.accounts where id = auth.uid()), 'organiser'), 'result_entered_by_organiser',
+    jsonb_build_object('match', p_match, 'score1', p_score1, 'score2', p_score2, 'reason', trim(p_reason)));
+  perform public.assign_stations(m.event_id);
+end $$;
+revoke execute on function public.admin_set_result from public, anon;
+grant execute on function public.admin_set_result to authenticated;
+
 -- (realtime publication is Supabase-only)
 alter publication supabase_realtime add table public.matches, public.battles, public.stations, public.rounds;

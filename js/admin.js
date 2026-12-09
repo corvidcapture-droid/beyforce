@@ -99,6 +99,26 @@ async function adminEvent(main, id, tab) {
   };
   const reload = async () => { await load(); draw(); };
 
+  const pidOf = reg => (D.entries.find(e => e.id === reg) || {}).player_id;
+  // A waiting match is stuck when no in-use stadium has a judge who isn't one of its two players
+  const stuck = m => {
+    const mine = [pidOf(m.p1), pidOf(m.p2)];
+    return !D.stations.some(st => st.active && (!st.judges.length || st.judges.some(j => !mine.includes(j))));
+  };
+  async function enterResult(m) {
+    const t = m.target || 4;
+    const md = modal(`<h2>Enter result</h2><p class="muted">Use this when no judge can score the match. It's recorded in the Log with your reason.</p>
+      <div class="row" style="align-items:flex-end">${field('er1', esc(regName(D, m.p1)), `<input id="er1" type="number" min="0" max="${t + 2}" value="${m.score1}" style="width:90px">`)}${field('er2', esc(regName(D, m.p2)), `<input id="er2" type="number" min="0" max="${t + 2}" value="${m.score2}" style="width:90px">`)}</div>
+      ${field('err', 'Reason', '<input id="err" placeholder="e.g. both judges were playing">')}
+      <p class="muted" style="margin-top:0">First to ${t}. Battle-by-battle stats aren't recorded for results entered here.</p>
+      <div class="row"><button class="btn primary" id="er-ok">Save result</button><button class="btn ghost" id="er-no">Cancel</button></div>`);
+    $('#er-no', md.el).onclick = md.close;
+    $('#er-ok', md.el).onclick = async () => {
+      try { await rpc('admin_set_result', { p_match: m.id, p_score1: +$('#er1', md.el).value, p_score2: +$('#er2', md.el).value, p_reason: $('#err', md.el).value }); md.close(); toast('Result saved', 'good'); reload(); }
+      catch (err) { toast(errMsg(err), 'bad'); }
+    };
+  }
+
   function overview(el) {
     const live = D.matches.filter(m => m.status === 'live' || m.status === 'queued');
     const waiting = D.matches.filter(m => m.status === 'waiting' && m.p2);
@@ -112,8 +132,13 @@ async function adminEvent(main, id, tab) {
         return `<div class="panel"><div class="row spread"><b>Stadium ${s.number}</b><small>${s.judges.length ? esc(s.judges.map(j => judgeName(D, j)).join(', ')) : '<span style="color:#fca5a5">No judge</span>'}</small></div>
           ${m ? `<p style="margin:8px 0 0">${esc(regName(D, m.p1))} <b>${m.score1}–${m.score2}</b> ${esc(regName(D, m.p2))}</p><small class="${mins >= 15 ? 'late' : ''}" style="${mins >= 15 ? 'color:#fca5a5' : ''}">${m.status === 'live' ? `Live · ${mins} min` : 'Called, not started'}${mins >= 15 ? ' · running long' : ''}</small>` : '<p class="muted" style="margin:8px 0 0">Free</p>'}</div>`;
       }).join('') || '<p class="muted">No stadiums set up yet. Add them under Stations.</p>'}</div>
+      ${waiting.filter(stuck).map(m => `<div class="note"><p><b>${esc(regName(D, m.p1))} vs ${esc(regName(D, m.p2))}</b> can't start: every judge on the stadiums is playing in it.
+        Add another judge to a stadium (any player can be made a judge there), or enter the result yourself.</p>
+        <div class="row"><button class="btn small primary" data-go-st>Add a judge</button><button class="btn small" data-er="${m.id}">Enter result</button></div></div>`).join('')}
       <p class="muted">${waiting.length} match${waiting.length === 1 ? '' : 'es'} waiting for a stadium · ${D.matches.filter(m => m.status === 'done' && m.p2).length} confirmed</p>`;
     $$('[data-st]').forEach(b => b.onclick = async () => { await q(sb.from('events').update({ status: b.dataset.st }).eq('id', id)); toast('Event updated', 'good'); reload(); });
+    $$('[data-go-st]').forEach(b => b.onclick = () => { view = 'stations'; draw(); });
+    $$('[data-er]').forEach(b => b.onclick = () => enterResult(D.matches.find(x => x.id === b.dataset.er)));
     $('#fill').onclick = async () => { const n = await rpc('assign_stations', { p_event: id }); toast(n ? `${n} match${n > 1 ? 'es' : ''} sent` : 'Nothing to send'); reload(); };
   }
 
@@ -204,7 +229,14 @@ async function adminEvent(main, id, tab) {
       toast('Stadiums updated', 'good'); reload();
     };
     const setJudges = async (sid, ids) => { await q(sb.from('stations').update({ judges: ids }).eq('id', sid)); toast('Judges saved', 'good'); await rpc('assign_stations', { p_event: id }); reload(); };
-    $$('[data-j]').forEach(i => playerSearch(i, searchCards('judges'), it => { const st = D.stations.find(x => x.id === i.dataset.j); if (!st.judges.includes(it.id)) setJudges(st.id, [...st.judges, it.id]); }, { min: 0 }));
+    $$('[data-j]').forEach(i => playerSearch(i, async t => (await searchCards()(t, true)).map(c => ({ ...c, sub: c.judge ? 'judge' : 'not a judge yet' })), async it => {
+      const st = D.stations.find(x => x.id === i.dataset.j); if (st.judges.includes(it.id)) return;
+      if (!it.judge) {
+        if (!await ask('Make them a judge?', `<p><b>${esc(it.name)}</b> isn't a judge yet. Make them a judge and put them on stadium ${st.number}? They sign in on the Judge page with their name and player PIN.</p>`, 'Make judge')) return;
+        const r = await q(sb.from('players').update({ judge_level: 'judge' }).eq('id', it.id).select('id')); if (!r.length) return toast('Could not update that player', 'bad');
+      }
+      setJudges(st.id, [...st.judges, it.id]);
+    }, { min: 0 }));
     $$('[data-jrm]').forEach(b => b.onclick = () => { const st = D.stations.find(x => x.id === b.dataset.jrm); setJudges(st.id, st.judges.filter(j => j !== b.dataset.jid)); });
     $$('[data-act]').forEach(c => c.onchange = async () => { await q(sb.from('stations').update({ active: c.checked }).eq('id', c.dataset.act)); reload(); });
   }
@@ -236,13 +268,16 @@ async function adminEvent(main, id, tab) {
       ${champion ? `<div class="note good"><p><b>${esc(regName(D, champion))}</b> wins the ${esc(ds.name)} division.</p></div>` : ''}
       ${open ? '<p class="muted">Finish every match in the current round before pairing the next.</p>' : ''}
       ${next ? `<button class="btn primary" id="pair">${label}</button>` : ''}</div>
-      ${rs.slice().reverse().map(r => `<div class="panel"><h3>${r.stage === 'cut' ? cutName(r, D) : (s.format === 'roundrobin' ? 'Round ' : 'Swiss round ') + r.number}</h3>${ms.filter(m => m.round_id === r.id).sort((a, b) => a.slot - b.slot).map(m => matchRow(D, m) + (m.status === 'done' && m.p2 ? `<div style="text-align:right"><button class="btn small ghost" data-reopen="${m.id}">Reopen</button></div>` : '')).join('')}</div>`).join('')}`;
+      ${rs.slice().reverse().map(r => `<div class="panel"><h3>${r.stage === 'cut' ? cutName(r, D) : (s.format === 'roundrobin' ? 'Round ' : 'Swiss round ') + r.number}</h3>${ms.filter(m => m.round_id === r.id).sort((a, b) => a.slot - b.slot).map(m => matchRow(D, m) + (m.status === 'done' && m.p2 ? `<div style="text-align:right"><button class="btn small ghost" data-reopen="${m.id}">Reopen</button></div>` : '') + (m.status !== 'done' && m.p2 ? `<div style="text-align:right">${m.status === 'waiting' && stuck(m) ? '<small style="color:#fca5a5">Needs a judge who isn\'t playing · </small>' : ''}<button class="btn small ghost" data-er="${m.id}">Enter result</button></div>` : '')).join('')}</div>`).join('')}`;
     $$('[data-dv]').forEach(b => b.onclick = () => { div = b.dataset.dv; draw(); });
+    $$('[data-er]').forEach(b => b.onclick = () => enterResult(D.matches.find(x => x.id === b.dataset.er)));
     $$('[data-reopen]').forEach(b => b.onclick = async () => {
       const why = await ask('Reopen result', field('ro', 'Reason', '<input id="ro">'), 'Reopen'); if (!why) return;
       await q(sb.from('matches').update({ status: 'live', confirmed_by: null, confirmed_at: null }).eq('id', b.dataset.reopen)); toast('Reopened: the station judge can correct it', 'good'); reload();
     });
     if ($('#pair')) $('#pair').onclick = async () => {
+      const judges = new Set(D.stations.filter(st => st.active).flatMap(st => st.judges));
+      if (judges.size < 3 && !await ask('Fewer than 3 judges', `<p>Only ${judges.size} judge${judges.size === 1 ? ' is' : 's are'} on the stadiums. When judges play each other, nobody is free to score that match.</p><p>Add at least 3 judges under Stations, or pair anyway. You can still add a judge or enter a result later.</p>`, 'Pair anyway')) return;
       $('#pair').disabled = true;
       try { await pairRound(ds, next, regs, ms, rs, totalSwiss); toast('Round paired', 'good'); await rpc('assign_stations', { p_event: id }); reload(); }
       catch (err) { toast(errMsg(err), 'bad'); $('#pair').disabled = false; }

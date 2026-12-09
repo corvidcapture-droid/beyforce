@@ -190,5 +190,5 @@ const searchCards = (filter) => async t => {
   qy = id ? qy.eq('id', id) : qy.or(`name.ilike.%${w}%,id.ilike.%${w}%`);
   if (filter === 'judges') qy = qy.neq('judge_level', '');
   const r = await q(qy.order('name').limit(8));
-  return r.map(c => ({ id: c.id, name: c.name, sub: c.id }));
+  return r.map(c => ({ id: c.id, name: c.name, sub: c.id, judge: !!c.judge_level }));
 };
