@@ -30,6 +30,9 @@ async function eventForm(main, id) {
   const banned = ev ? (s.banned || []) : (mn ? [mn.id] : []);
   const regionOther = ev && !REGIONS.includes(ev.region);
   const venueOther = ev && ev.venue && !VENUES.includes(ev.venue);
+  const tl = s.timeLimit || {};
+  const tlPlayers = id ? (await q(sb.from('registrations').select('id').eq('event_id', id).eq('dropped', false))).length || 16 : 16;
+  const tlStations = id ? (await q(sb.from('stations').select('id').eq('event_id', id).eq('active', true))).length || 3 : 3;
   main.innerHTML = `<section class="wrap narrow"><a href="#/admin">← Admin</a><h1>${ev ? 'Edit event' : 'New event'}</h1><form id="ef">
     <div class="panel">
       ${field('e-name', 'Event name', `<input id="e-name" required value="${esc(ev ? ev.name : '')}">`)}
@@ -49,6 +52,17 @@ async function eventForm(main, id) {
       ${field('e-ban', 'Banned parts', `<select id="e-ban" multiple size="6">${(DECK.parts || []).filter(p => p.status === 'approved').map(p => `<option value="${p.id}" ${banned.includes(p.id) ? 'selected' : ''}>${esc(SLOT_NAMES[p.slot])}: ${esc(p.name)}${p.abbr ? ' (' + esc(p.abbr) + ')' : ''}</option>`).join('')}</select>`, 'Hold Ctrl (or Cmd) to pick several. Metal Needle (MN) is banned by default.')}
       <label class="check"><input type="checkbox" id="e-block" ${s.blockDeckProblems ? 'checked' : ''}><span>Block deck problems in X3 too (X1 and X2 always block them)</span></label>
     </div>
+    <div class="panel"><h2>Time limit</h2>
+      <label class="check"><input type="checkbox" id="e-tl" ${tl.on ? 'checked' : ''}><span>The venue has a fixed end time: work out the number of Swiss rounds from the time left</span></label>
+      <div id="e-tlbox" ${tl.on ? '' : 'hidden'}>
+        <div class="two">${field('e-tls', 'Play starts', `<input id="e-tls" type="time" value="${esc(tl.start || '10:00')}">`)}${field('e-tle', 'Everything must end by', `<input id="e-tle" type="time" value="${esc(tl.end || '14:00')}">`)}</div>
+        <div class="two">${field('e-tlm', 'Minutes per match', `<input id="e-tlm" type="number" min="2" max="30" value="${tl.matchMins || 6}">`, 'First to 4, including launch prep')}${field('e-tlf', 'Minutes for the final', `<input id="e-tlf" type="number" min="2" max="45" value="${tl.finalMins || 12}">`)}</div>
+        <div class="two">${field('e-tlb', 'Break between rounds (min)', `<input id="e-tlb" type="number" min="0" max="30" value="${tl.breakMins ?? 5}">`)}${field('e-tlp', 'Expected players (for this preview)', `<input id="e-tlp" type="number" min="2" max="256" value="${tlPlayers}">`)}</div>
+        ${field('e-tlst', 'Stadiums (for this preview)', `<input id="e-tlst" type="number" min="1" max="20" value="${tlStations}">`)}
+        <div class="note good" id="e-tlplan"></div>
+        <p class="muted" style="margin:0">On the day, the Rounds tab recalculates before every round using the real time left and how long matches are actually taking. If time runs short it plays fewer Swiss rounds, and as a last step shrinks the top cut.</p>
+      </div>
+    </div>
     <div class="panel"><h2>Divisions</h2><p class="muted">Players are placed by their age on the event day.</p>
       <div id="divs">${(divs.length ? divs : [{ name: 'Under 16', max_age: 15 }, { name: '16 and over', min_age: 16 }]).map((d, i) => `<div class="two" data-div="${d.id || ''}">${field('dn' + i, 'Name', `<input class="dv-n" value="${esc(d.name)}">`)}<div class="two">${field('dmin' + i, 'Min age', `<input class="dv-min" type="number" value="${d.min_age ?? ''}">`)}${field('dmax' + i, 'Max age', `<input class="dv-max" type="number" value="${d.max_age ?? ''}">`)}</div></div>`).join('')}</div>
     </div>
@@ -57,12 +71,23 @@ async function eventForm(main, id) {
   $('#e-preset').onchange = () => { const p = PRESETS[$('#e-preset').value]; $('#e-cut').value = p.cut; if ($('#e-preset').value === 'casual') $('#e-tier').value = 'X3'; pnote(); }; pnote();
   $('#e-region').onchange = () => { $('#e-region-o').hidden = $('#e-region').value !== '__other'; };
   $('#e-venue').onchange = () => { $('#e-venue-o').hidden = $('#e-venue').value !== '__other'; };
+  const tlRead = () => ({ on: $('#e-tl').checked, start: $('#e-tls').value, end: $('#e-tle').value, matchMins: +$('#e-tlm').value || 6, finalMins: +$('#e-tlf').value || 12, breakMins: +$('#e-tlb').value || 0 });
+  const tlPreview = () => {
+    const t = tlRead(); $('#e-tlbox').hidden = !t.on; if (!t.on) return;
+    const mins = minsBetween(t.start, t.end), players = +$('#e-tlp').value || 0;
+    if (mins <= 0) { $('#e-tlplan').innerHTML = '<p>The end time must be after the start time.</p>'; return; }
+    if (players < 2) { $('#e-tlplan').innerHTML = '<p>Enter how many players you expect to see a plan.</p>'; return; }
+    const plan = BF_T.timePlan([{ players, swissDone: 0 }], { minsLeft: mins, stations: +$('#e-tlst').value || 1, matchMins: t.matchMins, finalMins: t.finalMins, breakMins: t.breakMins, cut: +$('#e-cut').value, maxSwiss: +$('#e-rounds').value || 0 });
+    $('#e-tlplan').innerHTML = `<p><b>${plan.swiss} Swiss round${plan.swiss === 1 ? '' : 's'}${plan.cut ? ` + top ${BF_T.cutSizeFor(plan.cut, players)}` : ', no top cut'}</b> fit in ${fmtMins(mins)}. About ${plan.swissMins} min per Swiss round; finishing around ${addMins(t.start, plan.needMins)}.${plan.cut !== +$('#e-cut').value ? ` The top cut is reduced from top ${$('#e-cut').value} to fit.` : ''}${plan.fits ? '' : ' <b>This still runs over:</b> add stadiums or more time.'}</p>`;
+  };
+  ['#e-tl', '#e-tls', '#e-tle', '#e-tlm', '#e-tlf', '#e-tlb', '#e-tlp', '#e-tlst', '#e-cut', '#e-rounds'].forEach(sel => $(sel).addEventListener('input', tlPreview));
+  $('#e-cut').addEventListener('change', tlPreview); tlPreview();
   $('#ef').onsubmit = async e => {
     e.preventDefault();
     const preset = $('#e-preset').value;
     const settings = { ...s, preset, format: PRESETS[preset].format, cut: +$('#e-cut').value, swissRounds: +$('#e-rounds').value || null,
       roundTarget: +$('#e-rt').value, cutTarget: +$('#e-rt').value, finalTarget: +$('#e-ft').value, banned: $$('#e-ban option').filter(o => o.selected).map(o => +o.value),
-      blockDeckProblems: $('#e-block').checked, deckSize: s.deckSize || 3 };
+      blockDeckProblems: $('#e-block').checked, deckSize: s.deckSize || 3, timeLimit: tlRead() };
     const region = $('#e-region').value === '__other' ? $('#e-region-o').value.trim() : $('#e-region').value;
     const row = { name: $('#e-name').value.trim(), event_date: $('#e-date').value, venue: $('#e-venue').value === '__other' ? $('#e-venue-o').value.trim() : $('#e-venue').value, region: region || 'Johannesburg', tier: $('#e-tier').value, status: $('#e-status').value, twist: $('#e-twist').value.trim(), settings };
     try {
@@ -117,6 +142,34 @@ async function adminEvent(main, id, tab) {
       try { await rpc('admin_set_result', { p_match: m.id, p_score1: +$('#er1', md.el).value, p_score2: +$('#er2', md.el).value, p_reason: $('#err', md.el).value }); md.close(); toast('Result saved', 'good'); reload(); }
       catch (err) { toast(errMsg(err), 'bad'); }
     };
+  }
+
+  // Time-limited events: recalculate Swiss rounds / top cut from the real time left and real match lengths
+  function timePlanNow() {
+    const s = D.ev.settings, t = s.timeLimit;
+    if (!t || !t.on || !['swiss'].includes(s.format) || !t.end) return null;
+    if (D.rounds.some(r => r.stage === 'cut')) return null;
+    const now = new Date(), today = now.toISOString().slice(0, 10) === D.ev.event_date;
+    const nowHM = now.toTimeString().slice(0, 5);
+    const startHM = today && nowHM > (t.start || '00:00') ? nowHM : (t.start || nowHM);
+    const minsLeft = minsBetween(startHM, t.end);
+    const took = target => D.matches.filter(m => m.p2 && m.status === 'done' && m.started_at && m.confirmed_at && m.target === target && m.confirmed_by !== 'organiser')
+      .map(m => (new Date(m.confirmed_at) - new Date(m.started_at)) / 60000).filter(x => x > 0.5 && x < 60);
+    const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+    const m4 = took(4), m7 = took(7);
+    const matchMins = m4.length >= 3 ? Math.round(Math.max(avg(m4) + 1, 2)) : t.matchMins; // +1 min for changeover
+    const finalMins = m7.length ? Math.round(avg(m7) + 1) : (m4.length >= 3 ? Math.round(matchMins * 1.8) : t.finalMins);
+    const stations = D.stations.filter(st => st.active).length || 1;
+    const divs = D.divisions.map(d => ({ players: D.entries.filter(e => e.division_id === d.id && e.checked_in && !e.dropped).length, swissDone: D.rounds.filter(r => r.division_id === d.id && r.stage === 'swiss').length })).filter(d => d.players >= 2);
+    if (!divs.length) return null;
+    const roundOpen = D.matches.some(m => m.status !== 'done' && m.p2);
+    const plan = BF_T.timePlan(divs, { minsLeft, stations, matchMins, finalMins, breakMins: t.breakMins ?? 5, cut: s.cut, maxSwiss: s.swissRounds || 0, roundOpen });
+    return { ...plan, minsLeft, matchMins, measured: m4.length >= 3, stations, end: t.end, startHM };
+  }
+  function planNote(p, s) {
+    return `<div class="note ${p.fits ? 'good' : ''}"><p><b>Time plan:</b> ${p.swiss} Swiss round${p.swiss === 1 ? '' : 's'}${p.cut ? ` then top ${p.cut}` : ', no top cut'}. ${p.minsLeft > 0 ? `${fmtMins(p.minsLeft)} left until ${esc(p.end)}` : `<b>Past the end time (${esc(p.end)})</b>`}, about ${p.swissMins} min per round
+      (${p.matchMins} min a match${p.measured ? ', measured from today\'s matches' : ''}, ${p.stations} stadium${p.stations === 1 ? '' : 's'}). Expected finish ${addMins(p.startHM, p.needMins)}.
+      ${p.cut !== s.cut ? `<br>The top cut is reduced from top ${s.cut || 0} to ${p.cut ? 'top ' + p.cut : 'none'} to fit the time.` : ''}${p.fits ? '' : '<br><b>Running over:</b> add stadiums, or change the end time under Edit.'}</p></div>`;
   }
 
   function overview(el) {
@@ -251,7 +304,9 @@ async function adminEvent(main, id, tab) {
     const open = ms.some(m => m.status !== 'done');
     const swissDone = rs.filter(r => r.stage === 'swiss').length;
     const players = regs.filter(r => !r.dropped).length;
-    const totalSwiss = s.format === 'roundrobin' ? (players % 2 ? players : players - 1) : (s.swissRounds || BF_T.swissRoundsFor(players));
+    const plan = timePlanNow();
+    const totalSwiss = s.format === 'roundrobin' ? (players % 2 ? players : players - 1) : plan ? plan.swiss : (s.swissRounds || BF_T.swissRoundsFor(players));
+    const cutWanted = plan ? plan.cut : s.cut;
     const cutRounds = rs.filter(r => r.stage === 'cut');
     const lastCut = cutRounds[cutRounds.length - 1];
     const lastCutMs = lastCut ? ms.filter(m => m.round_id === lastCut.id) : [];
@@ -260,12 +315,13 @@ async function adminEvent(main, id, tab) {
     if (!open && !champion) {
       if (s.format === 'single') next = cutRounds.length ? 'cut-next' : 'cut-start';
       else if (swissDone < totalSwiss) next = 'swiss';
-      else if (s.cut && players >= 2) next = cutRounds.length ? 'cut-next' : 'cut-start';
+      else if ((cutRounds.length || cutWanted) && players >= 2) next = cutRounds.length ? 'cut-next' : 'cut-start';
     }
-    const label = { swiss: `Pair ${s.format === 'roundrobin' ? 'round' : 'Swiss round'} ${swissDone + 1} of ${totalSwiss}`, 'cut-start': s.format === 'single' ? 'Draw the bracket' : `Start the top ${BF_T.cutSizeFor(s.cut, players)}`, 'cut-next': 'Pair the next bracket round' }[next];
+    const label = { swiss: `Pair ${s.format === 'roundrobin' ? 'round' : 'Swiss round'} ${swissDone + 1} of ${totalSwiss}`, 'cut-start': s.format === 'single' ? 'Draw the bracket' : `Start the top ${BF_T.cutSizeFor(cutWanted, players)}`, 'cut-next': 'Pair the next bracket round' }[next];
     el.innerHTML = `${D.divisions.length > 1 ? `<div class="tabs">${D.divisions.map(d => `<button class="${d.id === ds.id ? 'on' : ''}" data-dv="${d.id}">${esc(d.name)}</button>`).join('')}</div>` : ''}
       <div class="panel"><p>${players} checked-in player${players === 1 ? '' : 's'} · ${(PRESETS[s.preset] || {}).name || s.format}</p>
       ${champion ? `<div class="note good"><p><b>${esc(regName(D, champion))}</b> wins the ${esc(ds.name)} division.</p></div>` : ''}
+      ${plan && !cutRounds.length ? planNote(plan, s) : ''}
       ${open ? '<p class="muted">Finish every match in the current round before pairing the next.</p>' : ''}
       ${next ? `<button class="btn primary" id="pair">${label}</button>` : ''}</div>
       ${rs.slice().reverse().map(r => `<div class="panel"><h3>${r.stage === 'cut' ? cutName(r, D) : (s.format === 'roundrobin' ? 'Round ' : 'Swiss round ') + r.number}</h3>${ms.filter(m => m.round_id === r.id).sort((a, b) => a.slot - b.slot).map(m => matchRow(D, m) + (m.status === 'done' && m.p2 ? `<div style="text-align:right"><button class="btn small ghost" data-reopen="${m.id}">Reopen</button></div>` : '') + (m.status !== 'done' && m.p2 ? `<div style="text-align:right">${m.status === 'waiting' && stuck(m) ? '<small style="color:#fca5a5">Needs a judge who isn\'t playing · </small>' : ''}<button class="btn small ghost" data-er="${m.id}">Enter result</button></div>` : '')).join('')}</div>`).join('')}`;
@@ -279,12 +335,12 @@ async function adminEvent(main, id, tab) {
       const judges = new Set(D.stations.filter(st => st.active).flatMap(st => st.judges));
       if (judges.size < 3 && !await ask('Fewer than 3 judges', `<p>Only ${judges.size} judge${judges.size === 1 ? ' is' : 's are'} on the stadiums. When judges play each other, nobody is free to score that match.</p><p>Add at least 3 judges under Stations, or pair anyway. You can still add a judge or enter a result later.</p>`, 'Pair anyway')) return;
       $('#pair').disabled = true;
-      try { await pairRound(ds, next, regs, ms, rs, totalSwiss); toast('Round paired', 'good'); await rpc('assign_stations', { p_event: id }); reload(); }
+      try { await pairRound(ds, next, regs, ms, rs, totalSwiss, cutWanted); toast('Round paired', 'good'); await rpc('assign_stations', { p_event: id }); reload(); }
       catch (err) { toast(errMsg(err), 'bad'); $('#pair').disabled = false; }
     };
   }
 
-  async function pairRound(ds, kind, regs, ms, rs, totalSwiss) {
+  async function pairRound(ds, kind, regs, ms, rs, totalSwiss, cutWanted) {
     const s = D.ev.settings; let pairs = [], stage = 'swiss', number, target = s.roundTarget || 4;
     const active = regs.filter(r => !r.dropped);
     if (kind === 'swiss') {
@@ -294,7 +350,7 @@ async function adminEvent(main, id, tab) {
     } else {
       stage = 'cut'; const cut = rs.filter(r => r.stage === 'cut'); number = cut.length + 1;
       if (kind === 'cut-start') {
-        const seeded = s.format === 'single' ? active.map(r => r.id).sort(() => Math.random() - .5) : BF_T.standings(active, ms, 'swiss').slice(0, BF_T.cutSizeFor(s.cut, active.length)).map(r => r.id);
+        const seeded = s.format === 'single' ? active.map(r => r.id).sort(() => Math.random() - .5) : BF_T.standings(active, ms, 'swiss').slice(0, BF_T.cutSizeFor(cutWanted ?? s.cut, active.length)).map(r => r.id);
         pairs = BF_T.firstBracketRound(seeded).map(([a, b]) => (a ? [a, b] : [b, a]));
       } else {
         const last = ms.filter(m => m.round_id === cut[cut.length - 1].id).sort((a, b) => a.slot - b.slot);

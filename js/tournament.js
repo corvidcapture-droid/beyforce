@@ -108,6 +108,43 @@
     return pairs.map(p => (p[0] === null ? [p[1], null] : p));
   }
 
-  const api = { standings, swissPairs, swissRoundsFor, bracketOrder, firstBracketRound, cutSizeFor, roundRobinPairs, played };
+  /* Time plan: how many Swiss rounds (and how big a top cut) fit before the end time.
+     divs: [{ players, swissDone }]. All divisions share the stadiums.
+     o: { minsLeft, stations, matchMins, finalMins, breakMins, cut, maxSwiss, roundOpen } */
+  function timePlan(divs, o) {
+    const st = Math.max(1, o.stations || 1);
+    const waves = matches => Math.ceil(matches / st);
+    const swissMins = waves(divs.reduce((a, d) => a + Math.floor(d.players / 2), 0)) * o.matchMins + o.breakMins;
+    const cutMinsFor = cut => {
+      let mins = 0;
+      const sizes = divs.map(d => cutSizeFor(cut, d.players)).filter(Boolean);
+      for (let size = Math.max(0, ...sizes); size >= 2; size /= 2) {
+        const matches = sizes.reduce((a, c) => a + (c >= size ? size / 2 : 0), 0);
+        mins += waves(matches) * (size === 2 ? o.finalMins : o.matchMins) + o.breakMins;
+      }
+      return mins;
+    };
+    const done = Math.max(0, ...divs.map(d => d.swissDone));
+    const maxSwiss = o.maxSwiss || Math.max(1, ...divs.map(d => swissRoundsFor(d.players)));
+    // time still needed for a round that's in progress: count half a round
+    const left = o.minsLeft - (o.roundOpen ? swissMins / 2 : 0);
+    // Try the chosen cut and every smaller one. Score = Swiss rounds + a third of a point per bracket round,
+    // so a smaller cut wins only when it buys a whole extra Swiss round. Ties keep the bigger cut.
+    // An event with a top cut keeps at least a final; dropping the cut completely is the last resort.
+    const options = [o.cut, ...[16, 8, 4, 2].filter(c => c < o.cut)];
+    let best = null;
+    const tryCut = cut => {
+      const cm = cutMinsFor(cut);
+      const swiss = Math.max(done, 1, Math.min(maxSwiss, done + Math.max(0, Math.floor((left - cm) / swissMins))));
+      const needMins = (swiss - done) * swissMins + cm + (o.roundOpen ? swissMins / 2 : 0);
+      const plan = { swiss, cut, swissMins, cutMins: cm, needMins, fits: needMins <= o.minsLeft, score: swiss + (cut ? Math.log2(cut) / 3 : 0) };
+      if (!best || (plan.fits && !best.fits) || (plan.fits === best.fits && (plan.fits ? plan.score > best.score : plan.needMins < best.needMins))) best = plan;
+    };
+    options.forEach(tryCut);
+    if (!best.fits && o.cut) tryCut(0);
+    return best;
+  }
+
+  const api = { timePlan, standings, swissPairs, swissRoundsFor, bracketOrder, firstBracketRound, cutSizeFor, roundRobinPairs, played };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BF_T = api;
 })(this);
