@@ -109,6 +109,7 @@ PAGES.player = async (main, [pid]) => {
           <p class="muted">${s.mostBeaten && s.mostBeaten.w ? `Most beaten: ${esc(s.mostBeaten.name)} (${s.mostBeaten.w}). ` : ''}${s.toughest && s.toughest.l ? `Toughest: ${esc(s.toughest.name)} (${s.toughest.l} losses). ` : ''}${s.bestWr ? `Best win rate (3+ matches): ${esc(s.bestWr.name)}. ` : ''}${s.worstWr && s.worstWr !== s.bestWr ? `Worst: ${esc(s.worstWr.name)}.` : ''}</p>` : '<p class="muted">No matches yet.</p>'}</div>
       </div>
       <div class="two">
+        <div class="panel"><h3>Their Beys in battle</h3>${s.beys.length ? `<table class="t"><thead><tr><th>Combo</th><th class="num">Battles</th><th class="num">W–L</th><th class="num">Win %</th><th>Wins mostly by</th></tr></thead><tbody>${s.beys.slice(0, 10).map(b => { const top = Object.entries(b.fin).sort((x, y) => y[1] - x[1])[0]; return `<tr><td>${esc(b.name)}</td><td class="num">${b.n}</td><td class="num">${b.w}–${b.n - b.w}</td><td class="num">${pct(b.w / b.n)}</td><td>${b.w ? FIN_LABEL[top[0]] : '—'}</td></tr>`; }).join('')}</tbody></table>` : '<p class="muted">No battles with Beys recorded yet.</p>'}</div>
         <div class="panel"><h3>Most-registered combos</h3>${s.combos.length ? `<table class="t"><tbody>${s.combos.slice(0, 10).map(c => `<tr><td>${esc(c.name)}</td><td class="num">${c.n}×</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No decks.</p>'}</div>
         <div class="panel"><h3>Most-registered parts</h3>${s.parts.length ? `<table class="t"><tbody>${s.parts.slice(0, 10).map(p => `<tr><td>${esc(p.name)} <small class="muted">${esc(SLOT_NAMES[p.slot] || p.slot)}</small></td><td class="num">${p.n}×</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No decks.</p>'}</div>
       </div>
@@ -128,23 +129,24 @@ PAGES.meta = async (main, [tab]) => {
   const draw = () => {
     const M = BF_S.meta(C, F(f), scope);
     const scopeBar = `<div class="tabs small">${[['all', 'All decks'], ['cut', 'Top cut'], ['podium', 'Podium']].map(([k, l]) => `<button class="${scope === k ? 'on' : ''}" data-scope="${k}">${l}</button>`).join('')}</div>`;
-    const sortSel = `<label class="sf"><span>Sort</span><select id="m-sort">${[['n', 'Usage'], ['cut', 'Top-cut usage'], ['wr', 'Match win rate']].map(([k, l]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
-    const sorter = (a, b) => sort === 'wr' ? ((b.wr ?? -1) - (a.wr ?? -1)) || b.n - a.n : sort === 'cut' ? b.cut - a.cut || b.n - a.n : b.n - a.n;
+    const sortSel = `<label class="sf"><span>Sort</span><select id="m-sort">${[['n', 'Usage'], ['cut', 'Top-cut usage'], ['bn', 'Battles recorded'], ['bwr', 'Battle win rate'], ['wr', 'Deck match win rate']].map(([k, l]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+    const sorter = (a, b) => sort === 'wr' ? ((b.wr ?? -1) - (a.wr ?? -1)) || b.n - a.n : sort === 'bwr' ? ((b.bwr ?? -1) - (a.bwr ?? -1)) || b.bn - a.bn : sort === 'bn' ? b.bn - a.bn : sort === 'cut' ? b.cut - a.cut || b.n - a.n : b.n - a.n;
+    const bwrCell = x => x.bwr == null ? `<small class="muted">${x.bn} of ${BF_S.RULES.minBattles}</small>` : pct(x.bwr);
     let body = '';
     if (view === 'combos') {
       const rows = M.combos.slice().sort(sorter).slice(0, limit);
       body = `${scopeBar}<div class="row" style="justify-content:space-between">${sortSel}<span class="muted">${M.combos.length} unique combos · ${M.beyCount} usages · ${M.deckCount} decks</span></div>
-        <div class="panel scroll"><table class="t"><thead><tr><th>#</th><th>Combo</th><th class="num">Usage</th><th class="num">Share</th><th class="num">In top cut</th><th class="num">Deck win rate</th></tr></thead><tbody>
-        ${rows.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.name)}</td><td class="num"><b>${c.n}</b></td><td class="num">${pct(c.share, 1)}</td><td class="num">${c.cut}</td><td class="num">${c.wr == null ? `<small class="muted">${c.m} of ${BF_S.RULES.minMatches}</small>` : pct(c.wr)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No decks match these filters.</td></tr>'}
-        </tbody></table></div>`;
+        <div class="panel scroll"><table class="t"><thead><tr><th>#</th><th>Combo</th><th class="num">Usage</th><th class="num">In top cut</th><th class="num">Battles</th><th class="num">Battle win rate</th><th></th></tr></thead><tbody>
+        ${rows.map((c, i) => `<tr class="clickrow" data-combo="${esc(c.name)}"><td>${i + 1}</td><td>${esc(c.name)}</td><td class="num"><b>${c.n}</b></td><td class="num">${c.cut}</td><td class="num">${c.bn}</td><td class="num">${bwrCell(c)}</td><td class="num">›</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No decks match these filters.</td></tr>'}
+        </tbody></table><p class="muted" style="margin-top:10px">Tap a combo for its finishes and matchups.</p></div>`;
     } else if (view === 'parts') {
       const rows = M.parts.filter(p => p.group === group).sort(sorter).slice(0, limit);
       const all = M.parts.filter(p => p.group === group);
       body = `${scopeBar}<div class="tabs small">${BF_S.SLOT_GROUPS.map(([k, l]) => `<button class="${group === k ? 'on' : ''}" data-group="${k}">${l}</button>`).join('')}</div>
         <div class="row" style="justify-content:space-between">${sortSel}<span class="muted">${all.length} ${esc((BF_S.SLOT_GROUPS.find(g => g[0] === group) || [])[1] || '').toLowerCase()} · ${all.reduce((a, p) => a + p.n, 0)} usages</span></div>
-        <div class="panel scroll"><table class="t"><thead><tr><th>Part</th><th class="num">Usage</th><th class="num">Share of Beys</th><th class="num">In top cut</th><th class="num">Deck win rate</th><th></th></tr></thead><tbody>
-        ${rows.map(p => `<tr class="clickrow" data-pair="${esc(p.key)}"><td>${esc(p.name)}${p.abbr && p.abbr !== p.name ? ` <small class="muted">${esc(p.abbr)}</small>` : ''}</td><td class="num"><b>${p.n}</b></td><td class="num">${pct(p.share, 1)}</td><td class="num">${p.cut}</td><td class="num">${p.wr == null ? `<small class="muted">${p.m} of ${BF_S.RULES.minMatches}</small>` : pct(p.wr)}</td><td class="num">›</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No parts match these filters.</td></tr>'}
-        </tbody></table><p class="muted" style="margin-top:10px">Tap a part to see what it's paired with.</p></div>`;
+        <div class="panel scroll"><table class="t"><thead><tr><th>Part</th><th class="num">Usage</th><th class="num">In top cut</th><th class="num">Battles</th><th class="num">Battle win rate</th><th></th></tr></thead><tbody>
+        ${rows.map(p => `<tr class="clickrow" data-pair="${esc(p.key)}"><td>${esc(p.name)}${p.abbr && p.abbr !== p.name ? ` <small class="muted">${esc(p.abbr)}</small>` : ''}</td><td class="num"><b>${p.n}</b></td><td class="num">${p.cut}</td><td class="num">${p.bn}</td><td class="num">${bwrCell(p)}</td><td class="num">›</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No parts match these filters.</td></tr>'}
+        </tbody></table><p class="muted" style="margin-top:10px">Tap a part for its pairings, finishes and win rates.</p></div>`;
     } else {
       const I = BF_S.insights(C, F(f));
       const fins = ['spin', 'over', 'burst', 'extreme'], maxF = Math.max(1, ...fins.map(k => I.fin[k]));
@@ -154,14 +156,15 @@ PAGES.meta = async (main, [tab]) => {
           <div class="kpi"><b>${I.battlesPerMatch ? I.battlesPerMatch.toFixed(1) : '—'}</b><span>Battles per match</span></div>
           <div class="kpi"><b>${I.len4 ? I.len4.toFixed(1) + ' min' : '—'}</b><span>Avg match, first to 4${I.n4 ? ` (${I.n4})` : ''}</span></div>
           <div class="kpi"><b>${I.len7 ? I.len7.toFixed(1) + ' min' : '—'}</b><span>Avg match, first to 7${I.n7 ? ` (${I.n7})` : ''}</span></div>
-          <div class="kpi"><b>${pct(I.bSide)}</b><span>Battles won by B-side</span></div></div>
+          <div class="kpi"><b>${pct(I.bSide)}</b><span>Battles won by B-side</span></div>
+          <div class="kpi"><b>${pct(I.battles ? I.withBeys / I.battles : null)}</b><span>Battles with both Beys recorded</span></div></div>
         <div class="two"><div class="panel"><h3>Finish mix</h3><table class="t"><thead><tr><th>Finish</th><th class="num">Battles</th><th></th><th class="num">Share</th></tr></thead><tbody>
           ${fins.map(k => `<tr><td>${FIN_LABEL[k]}</td><td class="num">${I.fin[k]}</td><td>${bar(I.fin[k], maxF)}</td><td class="num">${pct(I.battles ? I.fin[k] / I.battles : null)}</td></tr>`).join('')}</tbody></table></div>
         <div class="panel"><h3>Misc points by reason</h3>${misc.length ? `<table class="t"><tbody>${misc.map(([r, n]) => `<tr><td>${esc(r)}</td><td class="num">${n}</td></tr>`).join('')}</tbody></table><p class="muted">${I.miscPts} points in total. A high count shows where launch rules need explaining.</p>` : '<p class="muted">None recorded.</p>'}</div></div>
         <p class="muted">Match times count only judge-scored matches, from the first battle to the confirm tap.</p>`;
     }
     main.innerHTML = `<section class="wrap"><h1>Parts and combos</h1>
-      <p class="muted">From the decks registered at Beyforce events. Players change their Bey order each match, so these are deck-level figures: a part's win rate is the match win rate of decks that include it. Win rates show after ${BF_S.RULES.minMatches} matches.</p>
+      <p class="muted">Usage counts every registered deck. Battles and battle win rates come only from battles where the judge recorded which Bey each player launched${M.recorded ? '' : ' (none yet for these filters)'}. Win rates show after ${BF_S.RULES.minBattles} battles.</p>
       <div class="tabs">${[['combos', 'Combos'], ['parts', 'Parts'], ['insights', 'Insights']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-view="${k}">${l}</button>`).join('')}</div>
       <details class="panel sfwrap" ${Object.values(f).some(Boolean) ? 'open' : ''}><summary><b>Filters</b>${Object.values(f).some(Boolean) ? ' <small class="muted">(on)</small>' : ''}</summary>${statFilters(C, f, { allSeasons: true, events: true })}</details>
       ${body}</section>`;
@@ -171,14 +174,34 @@ PAGES.meta = async (main, [tab]) => {
     if ($('#m-sort')) $('#m-sort').onchange = () => { sort = $('#m-sort').value; draw(); };
     $$('.sfilters select').forEach(s => s.onchange = () => { readFilters(f); draw(); });
     $$('[data-pair]').forEach(r => r.onclick = () => showPairing(C, M, r.dataset.pair));
+    $$('[data-combo]').forEach(r => r.onclick = () => showCombo(C, M, r.dataset.combo));
   };
   draw();
 };
 
+function battleBlock(x) {
+  const fins = ['spin', 'over', 'burst', 'extreme'], wins = fins.reduce((a, k) => a + x.wf[k], 0), losses = fins.reduce((a, k) => a + x.lf[k], 0);
+  return `<div class="kpis small" style="margin:12px 0">
+      <div class="kpi"><b>${x.bw}–${x.bn - x.bw}</b><span>Battles W–L</span></div>
+      <div class="kpi"><b>${x.bwr == null ? '—' : pct(x.bwr)}</b><span>${x.bwr == null ? `Battle win rate after ${BF_S.RULES.minBattles} (${x.bn} so far)` : 'Battle win rate'}</span></div>
+      <div class="kpi"><b>${x.wr == null ? '—' : pct(x.wr)}</b><span>${x.wr == null ? `Deck match win rate after ${BF_S.RULES.minMatches} (${x.m})` : 'Deck match win rate'}</span></div></div>
+    ${x.bn ? `<table class="t"><thead><tr><th>Finish</th><th class="num">Wins by</th><th class="num">Losses by</th></tr></thead><tbody>${fins.map(k => `<tr><td>${FIN_LABEL[k]}</td><td class="num">${x.wf[k]} <small class="muted">${pct(wins ? x.wf[k] / wins : null)}</small></td><td class="num">${x.lf[k]} <small class="muted">${pct(losses ? x.lf[k] / losses : null)}</small></td></tr>`).join('')}</tbody></table>` : ''}`;
+}
+function showCombo(C, M, name) {
+  const c = M.combos.find(x => x.name === name); if (!c) return;
+  const vs = c.vs.filter(v => v.n >= BF_S.RULES.minMatchup);
+  const md = modal(`<div class="row" style="justify-content:space-between;align-items:flex-start"><h2 style="margin:0">${esc(c.name)}</h2><button class="btn ghost small" data-x aria-label="Close">✕</button></div>
+    <p class="muted" style="margin:6px 0 0">${c.n} usages in registered decks · ${c.cut} in top cut</p>
+    ${battleBlock(c)}
+    <h3>Matchups</h3>${vs.length ? `<table class="t"><thead><tr><th>Against</th><th class="num">Battles</th><th class="num">Won</th></tr></thead><tbody>${vs.slice(0, 15).map(v => `<tr><td>${esc(v.name)}</td><td class="num">${v.n}</td><td class="num">${pct(v.w / v.n)}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">Matchups show once two combos have met in ${BF_S.RULES.minMatchup} or more battles.</p>`}`);
+  Object.assign(md.el.firstElementChild.style, { width: 'min(94vw, 640px)', maxHeight: '88vh', overflowY: 'auto' });
+  $('[data-x]', md.el).onclick = md.close;
+}
 function showPairing(C, M, key) {
   const part = M.parts.find(p => p.key === key); const P = BF_S.pairings(C, M, key);
   const md = modal(`<div class="row" style="justify-content:space-between;align-items:flex-start"><h2 style="margin:0">Pairing details</h2><button class="btn ghost small" data-x aria-label="Close">✕</button></div>
-    <div class="panel" style="margin-top:12px"><h3 style="margin:0">${esc(part.name)}</h3><p class="muted" style="margin:4px 0 0">${part.n} total usages · ${part.cut} in top cut · deck win rate ${part.wr == null ? `needs ${BF_S.RULES.minMatches} matches (${part.m} so far)` : pct(part.wr)}</p></div>
+    <div class="panel" style="margin-top:12px"><h3 style="margin:0">${esc(part.name)}</h3><p class="muted" style="margin:4px 0 0">${part.n} total usages · ${part.cut} in top cut</p></div>
+    ${battleBlock(part)}
     ${P.groups.map(g => `<h3>${esc(g.label)}</h3><table class="t"><thead><tr><th>Part</th><th class="num">Co-usage</th><th class="num">%</th></tr></thead><tbody>${g.rows.slice(0, 12).map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.n}</td><td class="num">${pct(r.share, 1)}</td></tr>`).join('')}</tbody></table>`).join('')}
     <h3>Combos with ${esc(part.name)}</h3><table class="t"><tbody>${P.combos.slice(0, 12).map(c => `<tr><td>${esc(c.name)}</td><td class="num">${c.n}</td></tr>`).join('')}</tbody></table>`);
   Object.assign(md.el.firstElementChild.style, { width: 'min(94vw, 640px)', maxHeight: '88vh', overflowY: 'auto' });

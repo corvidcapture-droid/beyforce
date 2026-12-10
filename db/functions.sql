@@ -249,30 +249,6 @@ begin
   return m;
 end $$;
 
--- One tap = one battle. Misc points (false launch etc.) don't move the Bey rotation.
-create or replace function public.judge_score(p_judge text, p_pin text, p_match uuid, p_scorer uuid, p_finish text, p_reason text default '') returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare e text; m public.matches; n int; pts int; nb int; sz int; ev public.events;
-begin
-  e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
-  m := public.judge_match_guard(p_judge, p_match);
-  if p_scorer is null or p_scorer not in (m.p1, m.p2) then raise exception 'That player isn''t in this match' using errcode = 'P0001'; end if;
-  if m.winner is not null then raise exception 'The match is won. Confirm it, or undo the last point.' using errcode = 'P0001'; end if;
-  pts := case p_finish when 'spin' then 1 when 'over' then 2 when 'burst' then 2 when 'extreme' then 3 when 'misc' then 1 else null end;
-  if pts is null then raise exception 'Unknown finish' using errcode = 'P0001'; end if;
-  if p_finish = 'misc' and coalesce(trim(p_reason), '') = '' then raise exception 'Pick a reason for the misc point' using errcode = 'P0001'; end if;
-  select * into ev from public.events where id = m.event_id;
-  sz := coalesce((ev.settings->>'deckSize')::int, 3);
-  select coalesce(max(seq), 0) + 1 into n from public.battles where match_id = p_match;
-  select count(*) into nb from public.battles where match_id = p_match and not voided and finish <> 'misc';
-  insert into public.battles (match_id, seq, scorer, finish, points, reason, b_side, bey1, bey2, judge_id)
-    values (p_match, n, p_scorer, p_finish, pts, coalesce(p_reason, ''), coalesce(m.b_side, m.p1),
-            (nb % sz) + 1, (nb % sz) + 1, upper(trim(p_judge)));
-  update public.matches set status = 'live', started_at = coalesce(started_at, now()) where id = p_match;
-  perform public.recalc_match(p_match);
-  return '{}'::jsonb;
-end $$;
-
 create or replace function public.judge_undo(p_judge text, p_pin text, p_match uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare e text; m public.matches;
@@ -356,7 +332,7 @@ revoke execute on all functions in schema public from public;
 revoke execute on all functions in schema public from anon, authenticated;
 grant execute on function public.set_nickname, public.nickname_taken, public.update_account, public.create_player, public.update_player, public.delete_player, public.register_player, public.update_deck to authenticated;
 grant execute on function public.deck_problems, public.age_on, public.is_organiser to anon, authenticated;
-grant execute on function public.judge_login, public.judge_deck, public.judge_verify_deck, public.judge_station, public.judge_score,
+grant execute on function public.judge_login, public.judge_deck, public.judge_verify_deck, public.judge_station, 
   public.judge_undo, public.judge_set, public.judge_confirm, public.judge_reopen to anon, authenticated;
 grant execute on function public.assign_stations to authenticated;
 
@@ -382,7 +358,134 @@ end $$;
 revoke execute on function public.admin_set_result from public, anon;
 grant execute on function public.admin_set_result to authenticated;
 
+
+-- ---------- Bey selection per battle ----------
+-- bey1 / bey2 = which Bey (1..deck size) player 1 / player 2 launched; 0 = judge wasn't sure; null = misc point.
+-- bey1_build / bey2_build = a copy of that Bey's parts at the time, so later part replacements don't rewrite history.
+
+-- Beys a player has already used in the current cycle (every Bey is used once before any repeats).
+-- Misc points don't move the cycle. A "not sure" pick counts as a used slot without a known Bey.
+create or replace function public.bey_cycle_used(p_match uuid, p_side int, p_skip bigint default null) returns int[]
+language plpgsql stable security definer set search_path = public as $$
+declare m public.matches; sz int; used int[] := '{}'; n int := 0; b record; v int;
+begin
+  select * into m from public.matches where id = p_match;
+  select jsonb_array_length(deck) into sz from public.registrations where id = case when p_side = 1 then m.p1 else m.p2 end;
+  sz := greatest(coalesce(sz, 3), 1);
+  for b in select * from public.battles where match_id = p_match and not voided and finish <> 'misc' and (p_skip is null or id <> p_skip) order by seq loop
+    v := case when p_side = 1 then b.bey1 else b.bey2 end;
+    n := n + 1; if coalesce(v, 0) > 0 then used := used || v; end if;
+    if n >= sz then n := 0; used := '{}'; end if;
+  end loop;
+  return used;
+end $$;
+
+create or replace function public.bey_check(p_match uuid, p_side int, p_bey int, p_skip bigint default null) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m public.matches; d jsonb;
+begin
+  if p_bey is null then raise exception 'Pick the Bey each player launched' using errcode = 'P0001'; end if;
+  if p_bey = 0 then return null; end if;
+  select * into m from public.matches where id = p_match;
+  select deck into d from public.registrations where id = case when p_side = 1 then m.p1 else m.p2 end;
+  if p_bey < 1 or p_bey > jsonb_array_length(coalesce(d, '[]')) then raise exception 'That Bey isn''t in the deck' using errcode = 'P0001'; end if;
+  if p_bey = any(public.bey_cycle_used(p_match, p_side, p_skip)) then
+    raise exception 'That Bey was already used this cycle: all three are used before any repeats' using errcode = 'P0001'; end if;
+  return d -> (p_bey - 1);
+end $$;
+
+create or replace function public.judge_score(p_judge text, p_pin text, p_match uuid, p_scorer uuid, p_finish text, p_reason text default '', p_bey1 int default null, p_bey2 int default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e text; m public.matches; n int; pts int; b1 jsonb; b2 jsonb; misc boolean;
+begin
+  e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
+  m := public.judge_match_guard(p_judge, p_match);
+  if p_scorer is null or p_scorer not in (m.p1, m.p2) then raise exception 'That player isn''t in this match' using errcode = 'P0001'; end if;
+  if m.winner is not null then raise exception 'The match is won. Confirm it, or undo the last point.' using errcode = 'P0001'; end if;
+  pts := case p_finish when 'spin' then 1 when 'over' then 2 when 'burst' then 2 when 'extreme' then 3 when 'misc' then 1 else null end;
+  if pts is null then raise exception 'Unknown finish' using errcode = 'P0001'; end if;
+  misc := p_finish = 'misc';
+  if misc and coalesce(trim(p_reason), '') = '' then raise exception 'Pick a reason for the misc point' using errcode = 'P0001'; end if;
+  if not misc then b1 := public.bey_check(p_match, 1, p_bey1); b2 := public.bey_check(p_match, 2, p_bey2); end if;
+  select coalesce(max(seq), 0) + 1 into n from public.battles where match_id = p_match;
+  insert into public.battles (match_id, seq, scorer, finish, points, reason, b_side, bey1, bey2, bey1_build, bey2_build, judge_id)
+    values (p_match, n, p_scorer, p_finish, pts, coalesce(p_reason, ''), coalesce(m.b_side, m.p1),
+            case when misc then null else p_bey1 end, case when misc then null else p_bey2 end, b1, b2, upper(trim(p_judge)));
+  update public.matches set status = 'live', started_at = coalesce(started_at, now()) where id = p_match;
+  perform public.recalc_match(p_match);
+  return '{}'::jsonb;
+end $$;
+
+-- Correct the Beys recorded for the last battle (not misc points).
+create or replace function public.judge_fix_beys(p_judge text, p_pin text, p_match uuid, p_bey1 int, p_bey2 int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e text; m public.matches; b public.battles;
+begin
+  e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
+  m := public.judge_match_guard(p_judge, p_match, true);
+  select * into b from public.battles where match_id = p_match and not voided and finish <> 'misc' order by seq desc limit 1;
+  if not found then raise exception 'No battle to correct yet' using errcode = 'P0001'; end if;
+  update public.battles set bey1 = p_bey1, bey2 = p_bey2,
+    bey1_build = public.bey_check(p_match, 1, p_bey1, b.id), bey2_build = public.bey_check(p_match, 2, p_bey2, b.id) where id = b.id;
+  insert into public.audit_log (event_id, actor, action, detail) values (m.event_id, upper(trim(p_judge)), 'beys_corrected',
+    jsonb_build_object('match', p_match, 'battle', b.seq, 'from', jsonb_build_array(b.bey1, b.bey2), 'to', jsonb_build_array(p_bey1, p_bey2)));
+  return '{}'::jsonb;
+end $$;
+
+-- Both decks for the match a judge is scoring (judges need them to tap the Bey each player shows).
+create or replace function public.judge_match_decks(p_judge text, p_pin text, p_match uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e text; m public.matches;
+begin
+  e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
+  select * into m from public.matches where id = p_match;
+  if not found then raise exception 'Match not found' using errcode = 'P0001'; end if;
+  return jsonb_build_object(m.p1::text, (select deck from public.registrations where id = m.p1), coalesce(m.p2::text, '-'), (select deck from public.registrations where id = m.p2));
+end $$;
+
+-- Swap a broken or replaced part during an event. Earlier battles keep the build they were played with.
+create or replace function public.replace_part_core(p_actor text, p_reg uuid, p_bey int, p_slot text, p_part jsonb, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r public.registrations; ev public.events; d jsonb; old jsonb; v_banned int[]; probs text[];
+begin
+  if coalesce(trim(p_reason), '') = '' then raise exception 'Give a reason, for example "blade cracked"' using errcode = 'P0001'; end if;
+  select * into r from public.registrations where id = p_reg for update;
+  if not found then raise exception 'Registration not found' using errcode = 'P0001'; end if;
+  d := r.deck;
+  if p_bey < 1 or p_bey > jsonb_array_length(d) then raise exception 'That Bey isn''t in the deck' using errcode = 'P0001'; end if;
+  if p_part is null or (p_part->>'id' is null and coalesce(trim(p_part->>'custom'), '') = '') then raise exception 'Pick the new part' using errcode = 'P0001'; end if;
+  old := d -> (p_bey - 1) -> 'parts' -> p_slot;
+  if old is null then raise exception 'That Bey has no % slot', p_slot using errcode = 'P0001'; end if;
+  d := jsonb_set(d, array[(p_bey - 1)::text, 'parts', p_slot], p_part);
+  select * into ev from public.events where id = r.event_id;
+  select coalesce(array_agg(x::int), '{}') into v_banned from jsonb_array_elements_text(coalesce(ev.settings->'banned', '[]')) x;
+  probs := public.deck_problems(d, v_banned, coalesce((ev.settings->>'deckSize')::int, 3));
+  if array_length(probs, 1) > 0 then raise exception 'Deck problem: %', array_to_string(probs, '; ') using errcode = 'P0001'; end if;
+  update public.registrations set deck = d where id = p_reg;
+  insert into public.audit_log (event_id, actor, action, detail) values (r.event_id, p_actor, 'part_replaced',
+    jsonb_build_object('registration', p_reg, 'player', r.player_id, 'bey', p_bey, 'slot', p_slot, 'from', old, 'to', p_part, 'reason', trim(p_reason)));
+end $$;
+
+create or replace function public.judge_replace_part(p_judge text, p_pin text, p_reg uuid, p_bey int, p_slot text, p_part jsonb, p_reason text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e text;
+begin
+  e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
+  if exists (select 1 from public.registrations where id = p_reg and player_id = upper(trim(p_judge))) then
+    raise exception 'You can''t change your own deck' using errcode = 'P0001'; end if;
+  perform public.replace_part_core(upper(trim(p_judge)), p_reg, p_bey, p_slot, p_part, p_reason);
+  return '{}'::jsonb;
+end $$;
+
+create or replace function public.admin_replace_part(p_reg uuid, p_bey int, p_slot text, p_part jsonb, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_organiser() then raise exception 'Only organisers can do this' using errcode = 'P0001'; end if;
+  perform public.replace_part_core(coalesce((select email from public.accounts where id = auth.uid()), 'organiser'), p_reg, p_bey, p_slot, p_part, p_reason);
+end $$;
+
 -- Everything the public stats pages need, in one call. Only events that are running or finished.
+-- Battles include the Bey builds the Bey builds per battle (index 7 = player 1's, 8 = player 2's)
 create or replace function public.stats_data() returns jsonb
 language sql stable security definer set search_path = public as $$
   with ev as (select id, name, event_date, region, tier, status from public.events where status in ('running', 'finished')),
@@ -394,14 +497,19 @@ language sql stable security definer set search_path = public as $$
     'divisions', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'event_id', d.event_id, 'name', d.name)), '[]') from public.divisions d where d.event_id in (select id from ev)),
     'rounds', (select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'division_id', r.division_id, 'stage', r.stage, 'number', r.number)), '[]') from public.rounds r where r.event_id in (select id from ev)),
     'matches', (select coalesce(jsonb_agg(to_jsonb(mt)), '[]') from mt),
-    'battles', (select coalesce(jsonb_agg(jsonb_build_array(b.match_id, b.seq, b.scorer, b.finish, b.points, b.reason, b.b_side) order by b.match_id, b.seq), '[]')
+    'battles', (select coalesce(jsonb_agg(jsonb_build_array(b.match_id, b.seq, b.scorer, b.finish, b.points, b.reason, b.b_side, b.bey1_build, b.bey2_build) order by b.match_id, b.seq), '[]')
                 from public.battles b where not b.voided and b.match_id in (select id from mt)),
     'regs', (select coalesce(jsonb_agg(to_jsonb(rg)), '[]') from rg),
     'players', (select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name)), '[]') from public.player_cards c where c.id in (select player_id from rg)),
     'parts', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'abbr', p.abbr, 'slot', p.slot)), '[]') from public.parts p)
   )
 $$;
-revoke execute on function public.stats_data from public;
+
+revoke execute on function public.bey_cycle_used, public.bey_check, public.replace_part_core from public, anon, authenticated;
+revoke execute on function public.judge_score, public.judge_fix_beys, public.judge_match_decks, public.judge_replace_part, public.admin_replace_part from public;
+grant execute on function public.judge_score, public.judge_fix_beys, public.judge_match_decks, public.judge_replace_part to anon, authenticated;
+grant execute on function public.admin_replace_part to authenticated;
+
 grant execute on function public.stats_data to anon, authenticated;
 
 -- (realtime publication is Supabase-only)

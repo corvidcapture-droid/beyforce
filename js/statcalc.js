@@ -1,9 +1,11 @@
 /* Beyforce — statistics maths. Pure functions over the data returned by stats_data().
    Works in the browser (window.BF_S) and in Node (require) for testing.
 
-   What is NOT measured, on purpose: which Bey (or part) scored a given battle. Players
-   reshuffle their deck order each match and judges don't record which Bey launched, so
-   part statistics are deck-level only (a part "played" a match if it was in the deck). */
+   Two levels of part statistics:
+   - battle level: judges tap the Bey each player launches, and each battle stores a copy of both
+     builds. Battle win rates and finishes per combo and part come only from these battles.
+   - deck level: a part "played" a match if it was in the registered deck. Used for usage counts
+     and match win rates, and for older battles recorded before Bey selection existed. */
 (function (root) {
   const T = root.BF_T || (typeof require !== 'undefined' ? require('./tournament.js') : null);
 
@@ -13,7 +15,7 @@
     tierWeight: { X1: 1, X2: 0.5, X3: 0 },
     // bigger events count for more: 8 players ×0.75, 16 ×1, 32 ×1.25, 64+ ×1.5
     sizeFactor: n => Math.min(1.5, Math.max(0.75, 1 + Math.log2(Math.max(n, 1) / 16) * 0.25)),
-    eloStart: 1500, eloK: 32, upsetGap: 100, minMatches: 20,
+    eloStart: 1500, eloK: 32, upsetGap: 100, minMatches: 20, minBattles: 20, minMatchup: 3,
   };
 
   // Six-month seasons: January–June is S1, July–December is S2.
@@ -40,9 +42,9 @@
     for (const m of data.matches) { const r = C.round.get(m.round_id) || {}; m.stage = r.stage || 'swiss'; m.round_no = r.number || 0; m.round = m.round_no; }
     C.battlesBy = new Map();
     for (const b of data.battles) {
-      const [match_id, seq, scorer, finish, points, reason, b_side] = b;
+      const [match_id, seq, scorer, finish, points, reason, b_side, b1, b2] = b;
       if (!C.battlesBy.has(match_id)) C.battlesBy.set(match_id, []);
-      C.battlesBy.get(match_id).push({ match_id, seq, scorer, finish, points, reason, b_side });
+      C.battlesBy.get(match_id).push({ match_id, seq, scorer, finish, points, reason, b_side, b1: b1 || null, b2: b2 || null });
     }
     for (const l of C.battlesBy.values()) l.sort((a, b) => a.seq - b.seq);
     C.mByDiv = new Map();
@@ -66,6 +68,23 @@
     return `${top} ${partAbbr(C, p.over_blade)}${partAbbr(C, p.assist_blade)}${p.ratchet_bit ? '' : partName(C, p.ratchet)}${bit}`.trim();
   }
   const beyParts = bey => Object.entries(bey.parts || {}).map(([slot, v]) => ({ slot, v, key: partKey(slot, v) })).filter(x => x.key);
+
+  // Every recorded Bey in a battle (misc points excluded): one entry per side that has a build.
+  function beyBattleSides(C, keep) {
+    const out = [];
+    for (const m of C.matches) {
+      if (!m.p2 || (keep && !keep(m))) continue;
+      for (const b of C.battlesBy.get(m.id) || []) {
+        if (b.finish === 'misc') continue;
+        const sides = [[m.p1, b.b1, m.p2, b.b2], [m.p2, b.b2, m.p1, b.b1]];
+        for (const [reg, build, oppReg, oppBuild] of sides) {
+          if (!build) continue;
+          out.push({ m, b, reg, build, opp: oppBuild, oppReg, won: b.scorer === reg, finish: b.finish });
+        }
+      }
+    }
+    return out;
+  }
 
   // ---- event results: final ranking per division, cut and podium players ----
   function results(C) {
@@ -214,6 +233,15 @@
     s.bestWr = min3.slice().sort((a, b) => b.w / (b.w + b.l) - a.w / (a.w + a.l))[0] || null;
     s.worstWr = min3.slice().sort((a, b) => a.w / (a.w + a.l) - b.w / (b.w + b.l))[0] || null;
     s.recent = ms.slice(-15).reverse();
+    // their Beys in battle (only battles where the judge recorded the Bey)
+    const mine = new Set(ms.map(x => x.me));
+    const bb = new Map();
+    for (const x of beyBattleSides(C, m => mine.has(m.p1) || mine.has(m.p2))) {
+      if (!mine.has(x.reg)) continue;
+      const cn = comboName(C, x.build), e = bb.get(cn) || { name: cn, n: 0, w: 0, fin: { spin: 0, over: 0, burst: 0, extreme: 0 } };
+      e.n++; if (x.won) { e.w++; e.fin[x.finish]++; } bb.set(cn, e);
+    }
+    s.beys = [...bb.values()].sort((a, b) => b.n - a.n);
     return s;
   }
 
@@ -245,24 +273,47 @@
         const ps = beyParts(bey); if (!ps.length) continue;
         beyCount++;
         const cn = comboName(C, bey);
-        const c = combos.get(cn) || { name: cn, n: 0, decks: new Set(), cut: 0, w: 0, m: 0 };
+        const c = combos.get(cn) || { name: cn, n: 0, decks: new Set(), cut: 0, w: 0, m: 0, bn: 0, bw: 0, wf: { spin: 0, over: 0, burst: 0, extreme: 0 }, lf: { spin: 0, over: 0, burst: 0, extreme: 0 }, vs: new Map() };
         c.n++; if (inCut) c.cut++;
         if (!c.decks.has(reg.id)) { c.decks.add(reg.id); c.w += r.w; c.m += r.n; }
         combos.set(cn, c);
         beys.push({ reg: reg.id, combo: cn, parts: ps });
         for (const p of ps) {
-          const e = parts.get(p.key) || { key: p.key, name: partName(C, p.v), abbr: partAbbr(C, p.v), slot: p.slot, group: groupOfSlot(p.slot), n: 0, cut: 0, w: 0, m: 0, decks: new Set() };
+          const e = parts.get(p.key) || { key: p.key, name: partName(C, p.v), abbr: partAbbr(C, p.v), slot: p.slot, group: groupOfSlot(p.slot), n: 0, cut: 0, w: 0, m: 0, decks: new Set(), bn: 0, bw: 0, wf: { spin: 0, over: 0, burst: 0, extreme: 0 }, lf: { spin: 0, over: 0, burst: 0, extreme: 0 }, vs: new Map() };
           e.n++; if (inCut) e.cut++;
           if (!seen.has(p.key)) { seen.add(p.key); e.decks.add(reg.id); e.w += r.w; e.m += r.n; }
           parts.set(p.key, e);
         }
       }
     }
-    const fin = x => ({ ...x, decks: x.decks.size, share: beyCount ? x.n / beyCount : 0, wr: x.m >= RULES.minMatches ? x.w / x.m : null });
+    // battle-level: battles where the judge recorded this player's Bey
+    const scopeRegs = new Set(regs.map(r => r.reg.id));
+    const emptyFin = () => ({ spin: 0, over: 0, burst: 0, extreme: 0 });
+    const blank = (name, extra) => ({ name, n: 0, cut: 0, w: 0, m: 0, decks: new Set(), bn: 0, bw: 0, wf: emptyFin(), lf: emptyFin(), vs: new Map(), ...extra });
+    let recorded = 0;
+    for (const x of beyBattleSides(C, m => passes(C, f, m.event_id, m.division_id))) {
+      if (!scopeRegs.has(x.reg)) continue;
+      recorded++;
+      const cn = comboName(C, x.build), oc = x.opp ? comboName(C, x.opp) : null;
+      if (!combos.has(cn)) combos.set(cn, blank(cn));
+      const targets = [combos.get(cn)];
+      for (const p of beyParts(x.build)) {
+        if (!parts.has(p.key)) parts.set(p.key, blank(partName(C, p.v), { key: p.key, abbr: partAbbr(C, p.v), slot: p.slot, group: groupOfSlot(p.slot) }));
+        targets.push(parts.get(p.key));
+      }
+      for (const t of targets) {
+        t.bn = (t.bn || 0) + 1; t.wf = t.wf || emptyFin(); t.lf = t.lf || emptyFin(); t.vs = t.vs || new Map();
+        if (x.won) { t.bw = (t.bw || 0) + 1; t.wf[x.finish]++; } else t.lf[x.finish]++;
+      }
+      if (oc) { const c = combos.get(cn), v = c.vs.get(oc) || { name: oc, n: 0, w: 0 }; v.n++; if (x.won) v.w++; c.vs.set(oc, v); }
+    }
+    const fin = x => ({ ...x, decks: x.decks.size, share: beyCount ? x.n / beyCount : 0, wr: x.m >= RULES.minMatches ? x.w / x.m : null,
+      bn: x.bn || 0, bw: x.bw || 0, bwr: (x.bn || 0) >= RULES.minBattles ? x.bw / x.bn : null, wf: x.wf || emptyFin(), lf: x.lf || emptyFin(),
+      vs: [...(x.vs || new Map()).values()].sort((a, b) => b.n - a.n) });
     return {
-      scope, beyCount, deckCount: regs.length,
-      combos: [...combos.values()].map(fin).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
-      parts: [...parts.values()].map(fin).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
+      scope, beyCount, deckCount: regs.length, recorded,
+      combos: [...combos.values()].map(fin).sort((a, b) => b.n - a.n || b.bn - a.bn || a.name.localeCompare(b.name)),
+      parts: [...parts.values()].map(fin).sort((a, b) => b.n - a.n || b.bn - a.bn || a.name.localeCompare(b.name)),
       beys,
     };
   }
@@ -288,14 +339,14 @@
   function insights(C, f = {}) {
     const ms = C.matches.filter(m => m.status === 'done' && m.p2 && passes(C, f, m.event_id, m.division_id));
     const fin = { spin: 0, over: 0, burst: 0, extreme: 0 }, finPts = { spin: 0, over: 0, burst: 0, extreme: 0 }, misc = {};
-    let battles = 0, bWins = 0, sided = 0, miscPts = 0;
+    let battles = 0, bWins = 0, sided = 0, miscPts = 0, withBeys = 0;
     const len4 = [], len7 = [], perMatch = [];
     for (const m of ms) {
       const bs = C.battlesBy.get(m.id) || [];
       if (bs.length) perMatch.push(bs.filter(b => b.finish !== 'misc').length);
       for (const b of bs) {
         if (b.finish === 'misc') { misc[b.reason || 'Other'] = (misc[b.reason || 'Other'] || 0) + 1; miscPts += b.points; continue; }
-        battles++; fin[b.finish]++; finPts[b.finish] += b.points;
+        battles++; fin[b.finish]++; finPts[b.finish] += b.points; if (b.b1 && b.b2) withBeys++;
         if (b.b_side) { sided++; if (b.scorer === b.b_side) bWins++; }
       }
       if (m.started_at && m.confirmed_at && m.confirmed_by && m.confirmed_by !== 'organiser' && m.confirmed_by !== 'bye') {
@@ -304,7 +355,7 @@
       }
     }
     const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-    return { matches: ms.length, battles, fin, finPts, misc, miscPts, bSide: sided ? bWins / sided : null, sided,
+    return { matches: ms.length, battles, withBeys, fin, finPts, misc, miscPts, bSide: sided ? bWins / sided : null, sided,
       len4: avg(len4), len7: avg(len7), n4: len4.length, n7: len7.length, battlesPerMatch: avg(perMatch) };
   }
 

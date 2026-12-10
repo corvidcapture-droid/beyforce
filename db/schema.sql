@@ -223,8 +223,10 @@ create table public.battles (
   points int not null,
   reason text not null default '',
   b_side uuid not null,
-  bey1 int,
+  bey1 int,                     -- which Bey player 1 launched (1..deck size), 0 = not sure, null = misc point
   bey2 int,
+  bey1_build jsonb,             -- copy of that Bey's parts when it was played
+  bey2_build jsonb,
   judge_id text,
   voided boolean not null default false,
   at timestamptz not null default now()
