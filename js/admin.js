@@ -320,7 +320,7 @@ async function adminEvent(main, id, tab) {
     const label = { swiss: `Pair ${s.format === 'roundrobin' ? 'round' : 'Swiss round'} ${swissDone + 1} of ${totalSwiss}`, 'cut-start': s.format === 'single' ? 'Draw the bracket' : `Start the top ${BF_T.cutSizeFor(cutWanted, players)}`, 'cut-next': 'Pair the next bracket round' }[next];
     el.innerHTML = `${D.divisions.length > 1 ? `<div class="tabs">${D.divisions.map(d => `<button class="${d.id === ds.id ? 'on' : ''}" data-dv="${d.id}">${esc(d.name)}</button>`).join('')}</div>` : ''}
       <div class="panel"><p>${players} checked-in player${players === 1 ? '' : 's'} · ${(PRESETS[s.preset] || {}).name || s.format}</p>
-      ${champion ? `<div class="note good"><p><b>${esc(regName(D, champion))}</b> wins the ${esc(ds.name)} division.</p></div>` : ''}
+      ${champion ? `<div class="note good"><p><b>${esc(regName(D, champion))}</b> wins the ${esc(ds.name)} division. <a href="#/event/${id}/ranking">Final ranking for prize-giving →</a></p></div>` : ''}
       ${plan && !cutRounds.length ? planNote(plan, s) : ''}
       ${open ? '<p class="muted">Finish every match in the current round before pairing the next.</p>' : ''}
       ${next ? `<button class="btn primary" id="pair">${label}</button>` : ''}</div>

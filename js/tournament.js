@@ -145,6 +145,39 @@
     return best;
   }
 
-  const api = { timePlan, standings, swissPairs, swissRoundsFor, bracketOrder, firstBracketRound, cutSizeFor, roundRobinPairs, played };
+  /* Official tournament ranking for prize-giving.
+     Bracket results come first: champion, runner-up, then players knocked out in each earlier
+     bracket round (ordered by their Swiss standing). Everyone else follows in Swiss order.
+     matches need .stage and .round (round number within its stage). */
+  function finalRanking(regs, matches) {
+    const swiss = standings(regs, matches, 'swiss');
+    const swissPos = new Map(swiss.map(r => [r.id, r.rank]));
+    const cut = matches.filter(m => m.stage === 'cut' && m.p2);
+    const out = [];
+    const add = (ids, place, note) => ids.sort((a, b) => (swissPos.get(a) || 999) - (swissPos.get(b) || 999))
+      .forEach((rid, i) => { const r = swiss.find(x => x.id === rid); if (r && !out.some(o => o.id === rid)) out.push({ ...r, place: place + i, note }); });
+    if (cut.length) {
+      const rounds = [...new Set(cut.map(m => m.round))].sort((a, b) => b - a);
+      const last = cut.filter(m => m.round === rounds[0]);
+      const finalDone = last.length === 1 && last[0].status === 'done' && last[0].winner;
+      if (finalDone) {
+        const f = last[0], loser = f.winner === f.p1 ? f.p2 : f.p1;
+        add([f.winner], 1, 'Champion'); add([loser], 2, 'Runner-up');
+      }
+      for (const rn of rounds.slice(finalDone ? 1 : 0)) {
+        const ms = cut.filter(m => m.round === rn);
+        const losers = ms.filter(m => m.status === 'done' && m.winner).map(m => (m.winner === m.p1 ? m.p2 : m.p1));
+        const label = ms.length === 2 ? 'Semi-finalist' : ms.length === 4 ? 'Quarter-finalist' : `Top ${ms.length * 2}`;
+        add(losers, out.length + 1, label);
+      }
+      // players still in an unfinished bracket round
+      const still = cut.filter(m => m.status !== 'done').flatMap(m => [m.p1, m.p2]);
+      add(still, out.length + 1, 'In the bracket');
+    }
+    for (const r of swiss) if (!out.some(o => o.id === r.id)) out.push({ ...r, place: out.length + 1, note: '' });
+    return out;
+  }
+
+  const api = { finalRanking, timePlan, standings, swissPairs, swissRoundsFor, bracketOrder, firstBracketRound, cutSizeFor, roundRobinPairs, played };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BF_T = api;
 })(this);

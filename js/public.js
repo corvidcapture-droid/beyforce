@@ -43,7 +43,7 @@ PAGES.home = async main => {
 PAGES.event = async (main, [id, tab]) => {
   await DECK.load();
   let D = await loadEvent(id);
-  let cur = tab || (D.ev.status === 'running' ? 'matches' : 'info');
+  let cur = tab || (D.ev.status === 'running' ? 'matches' : D.ev.status === 'finished' ? 'ranking' : 'info');
   let div = D.divisions[0] ? D.divisions[0].id : null;
   const draw = () => {
     const { ev } = D;
@@ -60,7 +60,7 @@ PAGES.event = async (main, [id, tab]) => {
         ${ev.status === 'running' ? `<a class="btn" href="#/board/${ev.id}">Station board</a>` : ''}
         <a class="btn ghost" href="#/next">Find my match</a>
       </div>
-      <div class="tabs" role="tablist">${[['info', 'Info'], ['players', `Players (${D.entries.length})`], ['matches', 'Matches'], ['standings', 'Standings']].map(([k, l]) => `<button role="tab" aria-selected="${cur === k}" class="${cur === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
+      <div class="tabs" role="tablist">${[['info', 'Info'], ['players', `Players (${D.entries.length})`], ['matches', 'Matches'], ['ranking', 'Final ranking'], ['standings', 'Swiss standings']].map(([k, l]) => `<button role="tab" aria-selected="${cur === k}" class="${cur === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
       ${D.divisions.length > 1 && cur !== 'info' ? `<div class="tabs">${D.divisions.map(d => `<button class="${d.id === div ? 'on' : ''}" data-div="${d.id}">${esc(d.name)}</button>`).join('')}</div>` : ''}
       <div id="ev-body"></div></section>`;
     const body = $('#ev-body');
@@ -86,6 +86,16 @@ PAGES.event = async (main, [id, tab]) => {
         const rm = ms.filter(m => m.round_id === r.id).sort((a, b) => a.slot - b.slot);
         return `<div class="panel"><h3>${r.stage === 'cut' ? cutName(r, D) : 'Round ' + r.number}</h3>${rm.map(m => matchRow(D, m)).join('')}</div>`;
       }).join('') : '<p class="muted">No rounds yet.</p>';
+    } else if (cur === 'ranking') {
+      const regs = entries.map(e => ({ id: e.id, name: e.name, seed: e.seed, dropped: e.dropped }));
+      const rk = BF_T.finalRanking(regs, ms.map(m => ({ ...m, round: m.round_no })));
+      const done = D.ev.status === 'finished' || rk.some(r => r.note === 'Champion');
+      const medal = n => n === 1 ? '🥇' : n === 2 ? '🥈' : n === 3 ? '🥉' : '';
+      body.innerHTML = rk.length && ms.some(m => m.status === 'done') ? `${done ? '' : '<div class="note"><p>The tournament is still running. This ranking will change.</p></div>'}
+        ${rk.length >= 3 && done ? `<div class="podium">${[rk[1], rk[0], rk[2]].map(r => `<div class="pod p${r.place}"><div class="pm">${medal(r.place)}</div><b>${esc(r.name)}</b><small>${r.place === 1 ? '1st' : r.place === 2 ? '2nd' : '3rd'}${r.note ? ' · ' + esc(r.note) : ''}</small></div>`).join('')}</div>` : ''}
+        <div class="panel scroll"><table class="t"><thead><tr><th>Place</th><th>Player</th><th>Result</th><th class="num">Swiss rank</th><th class="num">Swiss W–L</th></tr></thead><tbody>
+        ${rk.map(r => `<tr><td><b>${r.place}</b> ${medal(r.place)}</td><td>${esc(r.name)}${r.dropped ? ' <small>(dropped)</small>' : ''}</td><td>${esc(r.note)}</td><td class="num">${r.rank}</td><td class="num">${r.wins}–${r.losses}</td></tr>`).join('')}
+        </tbody></table><p class="muted" style="margin-top:10px">Official placings for prizes: the top cut decides the top places (champion, runner-up, then the players knocked out in each earlier bracket round, ordered by Swiss rank). Everyone else is placed by Swiss standings.</p></div>` : '<p class="muted">No results yet.</p>';
     } else {
       const regs = entries.map(e => ({ id: e.id, name: e.name, seed: e.seed, dropped: e.dropped }));
       const st = BF_T.standings(regs, ms, 'swiss');
