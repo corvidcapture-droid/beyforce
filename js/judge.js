@@ -104,7 +104,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
     const won = m.winner;
     const isMine = [m.p1, m.p2].some(r => (D.reg.get(r) || {}).player_id === J.id);
     const side = (reg, cls, lbl) => `<div class="side ${cls} ${won === reg ? 'won' : ''}"><div class="sl">${lbl}</div><div class="row spread" style="align-items:flex-end"><div class="nm">${esc(regName(D, reg))}</div><div class="score">${sc(reg)}</div></div>
-      <div class="nextbey">${won ? (won === reg ? 'Winner' : '') : `Launching Bey ${(nb % size) + 1}`}</div>
+      <div class="nextbey">${won === reg ? 'Winner' : ''}</div>
       <div class="fins">${['spin', 'over', 'burst', 'extreme'].map(f => `<button data-f="${f}" data-r="${reg}" ${won || isMine ? 'disabled' : ''}>${FIN[f].label}<b>+${FIN[f].pts}</b></button>`).join('')}
       <button class="misc" data-f="misc" data-r="${reg}" ${won || isMine ? 'disabled' : ''}>+1 Misc</button></div></div>`;
     el.innerHTML = `<div class="panel">

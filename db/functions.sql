@@ -382,5 +382,27 @@ end $$;
 revoke execute on function public.admin_set_result from public, anon;
 grant execute on function public.admin_set_result to authenticated;
 
+-- Everything the public stats pages need, in one call. Only events that are running or finished.
+create or replace function public.stats_data() returns jsonb
+language sql stable security definer set search_path = public as $$
+  with ev as (select id, name, event_date, region, tier, status from public.events where status in ('running', 'finished')),
+  rg as (select r.id, r.event_id, r.division_id, r.player_id, r.dropped, r.deck from public.registrations r where r.event_id in (select id from ev)),
+  mt as (select m.id, m.event_id, m.division_id, m.round_id, m.slot, m.p1, m.p2, m.score1, m.score2, m.winner, m.target, m.status, m.started_at, m.confirmed_at, m.confirmed_by
+         from public.matches m where m.event_id in (select id from ev))
+  select jsonb_build_object(
+    'events', (select coalesce(jsonb_agg(to_jsonb(ev) order by event_date), '[]') from ev),
+    'divisions', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'event_id', d.event_id, 'name', d.name)), '[]') from public.divisions d where d.event_id in (select id from ev)),
+    'rounds', (select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'division_id', r.division_id, 'stage', r.stage, 'number', r.number)), '[]') from public.rounds r where r.event_id in (select id from ev)),
+    'matches', (select coalesce(jsonb_agg(to_jsonb(mt)), '[]') from mt),
+    'battles', (select coalesce(jsonb_agg(jsonb_build_array(b.match_id, b.seq, b.scorer, b.finish, b.points, b.reason, b.b_side) order by b.match_id, b.seq), '[]')
+                from public.battles b where not b.voided and b.match_id in (select id from mt)),
+    'regs', (select coalesce(jsonb_agg(to_jsonb(rg)), '[]') from rg),
+    'players', (select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name)), '[]') from public.player_cards c where c.id in (select player_id from rg)),
+    'parts', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'abbr', p.abbr, 'slot', p.slot)), '[]') from public.parts p)
+  )
+$$;
+revoke execute on function public.stats_data from public;
+grant execute on function public.stats_data to anon, authenticated;
+
 -- (realtime publication is Supabase-only)
 alter publication supabase_realtime add table public.matches, public.battles, public.stations, public.rounds;

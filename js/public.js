@@ -50,6 +50,7 @@ PAGES.event = async (main, [id, tab]) => {
     const ds = D.divisions.find(d => d.id === div) || D.divisions[0];
     const entries = D.entries.filter(e => !ds || e.division_id === ds.id).sort((a, b) => a.name.localeCompare(b.name));
     const ms = D.matches.filter(m => !ds || m.division_id === ds.id);
+    const pl = r => { const e = D.entries.find(x => x.id === r.id); return e ? `<a href="#/player/${encodeURIComponent(e.player_id)}">${esc(r.name)}</a>` : esc(r.name); };
     const banned = (ev.settings.banned || []).map(Number);
     main.innerHTML = `<section class="wrap">
       <div class="row">${tierChip(ev.tier)} ${statusChip(ev.status)} <small>${esc(ev.region)}</small></div>
@@ -94,13 +95,13 @@ PAGES.event = async (main, [id, tab]) => {
       body.innerHTML = rk.length && ms.some(m => m.status === 'done') ? `${done ? '' : '<div class="note"><p>The tournament is still running. This ranking will change.</p></div>'}
         ${rk.length >= 3 && done ? `<div class="podium">${[rk[1], rk[0], rk[2]].map(r => `<div class="pod p${r.place}"><div class="pm">${medal(r.place)}</div><b>${esc(r.name)}</b><small>${r.place === 1 ? '1st' : r.place === 2 ? '2nd' : '3rd'}${r.note ? ' · ' + esc(r.note) : ''}</small></div>`).join('')}</div>` : ''}
         <div class="panel scroll"><table class="t"><thead><tr><th>Place</th><th>Player</th><th>Result</th><th class="num">Swiss rank</th><th class="num">Swiss W–L</th></tr></thead><tbody>
-        ${rk.map(r => `<tr><td><b>${r.place}</b> ${medal(r.place)}</td><td>${esc(r.name)}${r.dropped ? ' <small>(dropped)</small>' : ''}</td><td>${esc(r.note)}</td><td class="num">${r.rank}</td><td class="num">${r.wins}–${r.losses}</td></tr>`).join('')}
+        ${rk.map(r => `<tr><td><b>${r.place}</b> ${medal(r.place)}</td><td>${pl(r)}${r.dropped ? ' <small>(dropped)</small>' : ''}</td><td>${esc(r.note)}</td><td class="num">${r.rank}</td><td class="num">${r.wins}–${r.losses}</td></tr>`).join('')}
         </tbody></table><p class="muted" style="margin-top:10px">Official placings for prizes: the top cut decides the top places (champion, runner-up, then the players knocked out in each earlier bracket round, ordered by Swiss rank). Everyone else is placed by Swiss standings.</p></div>` : '<p class="muted">No results yet.</p>';
     } else {
       const regs = entries.map(e => ({ id: e.id, name: e.name, seed: e.seed, dropped: e.dropped }));
       const st = BF_T.standings(regs, ms, 'swiss');
       body.innerHTML = st.length ? `<div class="panel scroll"><table class="t"><thead><tr><th>#</th><th>Player</th><th class="num">W</th><th class="num">L</th><th class="num">Opp. wins</th><th class="num">Points +/−</th></tr></thead><tbody>
-        ${st.map(r => `<tr><td>${r.rank}</td><td>${esc(r.name)}${r.dropped ? ' <small>(dropped)</small>' : ''}</td><td class="num">${r.wins}</td><td class="num">${r.losses}</td><td class="num">${r.buchholz}</td><td class="num">${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</td></tr>`).join('')}
+        ${st.map(r => `<tr><td>${r.rank}</td><td>${pl(r)}${r.dropped ? ' <small>(dropped)</small>' : ''}</td><td class="num">${r.wins}</td><td class="num">${r.losses}</td><td class="num">${r.buchholz}</td><td class="num">${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</td></tr>`).join('')}
         </tbody></table><p class="muted" style="margin-top:10px">Ranked by wins, then opponents' wins (Buchholz), then point difference, then head to head. Swiss rounds only.</p></div>` : '<p class="muted">No results yet.</p>';
     }
     $$('[data-tab]').forEach(b => b.onclick = () => { cur = b.dataset.tab; draw(); });

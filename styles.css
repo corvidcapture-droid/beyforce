@@ -197,3 +197,26 @@ h1 .accent, .accent { color: var(--accent); }
 .pod .pm { font-size: 34px; }
 .pod.p1 { border-color: var(--accent); padding-top: 26px; padding-bottom: 26px; box-shadow: inset 0 0 0 2px var(--accent); }
 .pod.p1 b { color: var(--accent); font-size: 26px; }
+
+/* stats */
+.sfilters { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; }
+.sf { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); min-width: 130px; flex: 1; }
+.sf select { min-height: 40px; }
+.sfwrap summary { cursor: pointer; }
+.sfwrap .sfilters { margin-bottom: 0; margin-top: 12px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 2px; }
+.kpi b { font-family: var(--f-num); font-size: 28px; color: var(--accent); line-height: 1.1; }
+.kpi span { font-size: 13px; color: var(--muted); }
+.kpis.small .kpi { background: var(--panel-2); } .kpis.small .kpi b { font-size: 24px; color: var(--fg); }
+.sbar { display: block; height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; min-width: 60px; margin: 2px 0; }
+.sbar i { display: block; height: 100%; background: var(--accent); }
+.sbar.neg i { background: #8a8a8a; }
+.spark { width: 100%; height: 120px; display: block; }
+.spark polyline { fill: none; stroke: var(--accent); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.spark .base { stroke: var(--line); stroke-dasharray: 6 6; vector-effect: non-scaling-stroke; }
+.clickrow { cursor: pointer; } .clickrow:hover td { background: var(--panel-2); }
+.wl { display: inline-block; width: 22px; text-align: center; border-radius: 4px; font-size: 13px; }
+.wl.w { background: var(--accent); color: #000; } .wl.l { background: var(--panel-2); color: var(--muted); }
+.tabs.small button { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+.scan.wide, .wide { max-width: 640px; width: 100%; max-height: 88vh; overflow-y: auto; }
