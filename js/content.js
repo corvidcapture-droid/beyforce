@@ -98,7 +98,7 @@ const RULES = [
   { n: '6', t: 'Conduct', items: [
     ['6.1', 'Players must be at their station when called. A player who doesn\'t arrive within 5 minutes of being called may lose the match.', true],
     ['6.2', 'Unsporting behaviour, arguing with judges, deliberate delays or tampering with equipment can be penalised with a warning, a penalty point, loss of the match or disqualification.', true],
-    ['6.3', 'Players under 16 play in the Under 16 division; players 16 and over play in the 16 and over division, based on age on the event day.', true]
+    ['6.3', 'Divisions: the Under 16 division is for players aged 15 or younger on the event day. The Open division is open to everyone, of any age. Players under 16 choose one division when they register; players 16 and over play in Open. Each division is a separate tournament with its own results.', true]
   ]},
   { n: '7', t: 'Judging', items: [
     ['7.1', 'The judge at a station records both deck orders, scores each battle in Beyforce as it happens, and confirms the result when a player reaches the target.', true],

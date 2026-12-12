@@ -72,7 +72,7 @@ begin
 end $$;
 
 -- ---------- registration ----------
-create or replace function public.register_player(p_event uuid, p_player text, p_code text, p_email text, p_deck jsonb, p_waiver jsonb) returns uuid
+create or replace function public.register_player(p_event uuid, p_player text, p_code text, p_email text, p_deck jsonb, p_waiver jsonb, p_division uuid default null) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare ev public.events; pl public.players; tk public.tickets; dv public.divisions; v_age int; v_reg uuid; probs text[];
   v_banned int[]; v_block boolean;
@@ -92,9 +92,10 @@ begin
   if tk.used >= tk.quantity then raise exception 'All tickets on that order have been used' using errcode = 'P0001'; end if;
 
   v_age := public.age_on(pl.dob, ev.event_date);
-  select * into dv from public.divisions where event_id = p_event
+  -- the chosen division if given (it must fit the player's age), otherwise the first that fits
+  select * into dv from public.divisions where event_id = p_event and (p_division is null or id = p_division)
     and (min_age is null or v_age >= min_age) and (max_age is null or v_age <= max_age) order by sort limit 1;
-  if not found then raise exception 'No division fits this player''s age' using errcode = 'P0001'; end if;
+  if not found then raise exception 'That division doesn''t fit this player''s age on the event day' using errcode = 'P0001'; end if;
 
   select coalesce(array_agg(x::int), '{}') into v_banned from jsonb_array_elements_text(coalesce(ev.settings->'banned', '[]')) x;
   v_block := ev.tier in ('X1', 'X2') or coalesce((ev.settings->>'blockDeckProblems')::boolean, false);

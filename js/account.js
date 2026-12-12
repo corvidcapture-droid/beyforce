@@ -52,7 +52,7 @@ function playerForm(p) {
       <label class="check"><input type="radio" name="p-show" value="name" ${!p || (!p.hidden && !p.show_nickname) ? 'checked' : ''}><span>Real name${p && ageOn(p.dob) < 18 ? ' (first name and initial)' : ''}</span></label>
       <label class="check"><input type="radio" name="p-show" value="nick" ${p && !p.hidden && p.show_nickname ? 'checked' : ''}><span>Nickname</span></label>
       <label class="check"><input type="radio" name="p-show" value="hidden" ${p && p.hidden ? 'checked' : ''}><span>Neither: show only "Player ${p ? esc(p.id) : 'number'}"</span></label></fieldset>
-    ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}" required>', 'Used to place the player in the right age division on each event day.')}
+    ${p ? '' : field('p-dob', 'Date of birth', '<input id="p-dob" type="date" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}" required>', 'Used to check which divisions the player can enter on each event day.')}
     ${field('p-pin', p ? 'New PIN (leave blank to keep)' : '4-digit PIN', `<input id="p-pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" ${p ? '' : 'required'} autocomplete="off">`, 'The player uses this with their name. Judges use theirs to score.')}
 `;
 }
@@ -165,11 +165,13 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
   if (!S.players.length) { main.innerHTML = `<section class="wrap narrow"><h1>Register</h1><div class="note"><p>Add a player profile first.</p></div><a class="btn primary" href="#/account">Add a player</a></section>`; return; }
   if (!free.length) { main.innerHTML = `<section class="wrap narrow"><h1>Register</h1><div class="note good"><p>All your players are registered for ${esc(ev.name)}.</p></div><a class="btn" href="#/account">Account</a></section>`; return; }
 
+  const evDivs = await q(sb.from('divisions').select('id, name, min_age, max_age, sort').eq('event_id', ev.id).order('sort'));
   main.innerHTML = `<section class="wrap narrow"><a href="#/event/${ev.id}">← ${esc(ev.name)}</a><h1>Register</h1>
     <p class="muted">${esc(ev.name)} · ${fmtDate(ev.event_date)} · ${tierChip(ev.tier)}</p>
     <form id="reg">
     <div class="panel"><h2>1. Player</h2>
       ${field('r-player', 'Player', `<select id="r-player">${free.map(p => `<option value="${p.id}">${esc(playerName(p))} (${p.id}, age ${ageOn(p.dob, ev.event_date)} on the day)</option>`).join('')}</select>`)}
+      <div id="r-divbox"></div>
     </div>
     <div class="panel"><h2>2. Ticket</h2>
       <p class="muted">Use the order number from your ticket confirmation and the email you checked out with. If you bought your ticket at the door, enter the door code on your slip.</p>
@@ -207,7 +209,15 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
     $('#who').innerHTML = minor ? `<div class="note"><p>${esc(p.first_name)} is under 18, so a parent or legal guardian signs below.</p></div>` : '';
     return minor;
   };
-  $('#r-player').onchange = () => { whoNote(); deckPicker(); }; whoNote(); deckPicker();
+  // divisions this player's age allows on the event day; under-16s may choose Under 16 or Open
+  const divPicker = () => {
+    const p = free.find(x => x.id === $('#r-player').value), age = p ? ageOn(p.dob, ev.event_date) : 0;
+    const fits = evDivs.filter(d => (d.min_age == null || age >= d.min_age) && (d.max_age == null || age <= d.max_age));
+    $('#r-divbox').innerHTML = !fits.length ? '<div class="note"><p>No division at this event fits this player\'s age.</p></div>'
+      : fits.length === 1 ? `<p class="muted" style="margin:0">Division: <b>${esc(fits[0].name)}</b></p>`
+      : `<fieldset class="field" style="border:0;padding:0;margin:0"><legend class="lbl" style="padding:0">Division</legend>${fits.map((d, i) => `<label class="check"><input type="radio" name="r-div" value="${d.id}" ${i === 0 ? 'checked' : ''}><span>${esc(d.name)}${d.max_age != null ? ` <small class="muted">(ages ${d.min_age ?? 0}–${d.max_age})</small>` : d.min_age == null ? ' <small class="muted">(any age)</small>' : ''}</span></label>`).join('')}</fieldset>`;
+  };
+  $('#r-player').onchange = () => { whoNote(); deckPicker(); divPicker(); }; whoNote(); deckPicker(); divPicker();
   const pad = sigPad($('#sig')); $('#sig-clear').onclick = () => pad.clear();
   $('#reg').onsubmit = async e => {
     e.preventDefault();
@@ -219,7 +229,7 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
     const minor = whoNote();
     $('#go').disabled = true;
     try {
-      await rpc('register_player', { p_event: ev.id, p_player: $('#r-player').value, p_code: $('#r-code').value, p_email: $('#r-email').value, p_deck: deck,
+      await rpc('register_player', { p_event: ev.id, p_player: $('#r-player').value, p_code: $('#r-code').value, p_email: $('#r-email').value, p_deck: deck, p_division: ($('input[name=r-div]:checked') || {}).value || null,
         p_waiver: { signer_name: $('#w-name').value, signer_role: minor ? 'guardian' : 'self', signature: pad.data(), agree: true, data_consent: true, media_consent: $('#w-media').checked, version: WAIVER.version } });
       if ($('#r-savedeck').checked) {
         try { await rpc('save_deck', { p_player: $('#r-player').value, p_id: null, p_name: `${ev.name} deck`.slice(0, 40), p_deck: deck, p_equip: null }); }

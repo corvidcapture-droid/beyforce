@@ -64,7 +64,7 @@ async function eventForm(main, id) {
       </div>
     </div>
     <div class="panel"><h2>Divisions</h2><p class="muted">Players are placed by their age on the event day.</p>
-      <div id="divs">${(divs.length ? divs : [{ name: 'Under 16', max_age: 15 }, { name: '16 and over', min_age: 16 }]).map((d, i) => `<div class="two" data-div="${d.id || ''}">${field('dn' + i, 'Name', `<input class="dv-n" value="${esc(d.name)}">`)}<div class="two">${field('dmin' + i, 'Min age', `<input class="dv-min" type="number" value="${d.min_age ?? ''}">`)}${field('dmax' + i, 'Max age', `<input class="dv-max" type="number" value="${d.max_age ?? ''}">`)}</div></div>`).join('')}</div>
+      <div id="divs">${(divs.length ? divs : [{ name: 'Under 16', max_age: 15 }, { name: 'Open' }]).map((d, i) => `<div class="two" data-div="${d.id || ''}">${field('dn' + i, 'Name', `<input class="dv-n" value="${esc(d.name)}">`)}<div class="two">${field('dmin' + i, 'Min age', `<input class="dv-min" type="number" value="${d.min_age ?? ''}">`)}${field('dmax' + i, 'Max age', `<input class="dv-max" type="number" value="${d.max_age ?? ''}">`)}</div></div>`).join('')}</div>
     </div>
     <button class="btn primary">${ev ? 'Save event' : 'Create event'}</button></form></section>`;
   const pnote = () => { $('#e-pnote').textContent = PRESETS[$('#e-preset').value].note; };
