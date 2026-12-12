@@ -70,9 +70,10 @@ const RULES = [
     ['2.2', 'Target points: 4 points in Swiss rounds and early top-cut rounds, 7 points in finals, following the WBO standard for Beyblade X.'],
     ['2.3', 'The judge may set a single match to 4 or 7 points when the event schedule requires it, before the first battle.', true],
     ['2.4', 'Stadium sides: at the start of each match the judge chooses a random method (rock-paper-scissors, a coin toss or a dice roll). The winner chooses the B-side or the X-side. Players stay on those sides for the whole match.', true, 'The judge records the sides in Beyforce, and can swap them on screen if the players set up the other way round.'],
-    ['2.5', 'Before the first battle and at every reshuffle, each player privately sets their deck order and presents their deck to the judge. The judge confirms the deck is legal and matches the registered parts, then records both orders in Beyforce. The opponent doesn\'t see the order.', true],
+    ['2.5', 'Before the first battle and at every reshuffle, each player privately sets their deck order and presents their deck to the judge. The judge confirms the deck is legal and matches the registered parts, then records both orders in Beyforce. The opponent doesn\'t see the order in advance; each Bey is only shown when it is about to launch (see 2.8).', true],
     ['2.6', 'Players have 1 minute to set their order before the first battle and at each reshuffle. A player who takes longer may receive a warning; repeated delays can be penalised under 6.2.', true],
-    ['2.7', 'Points move the match on to the next Bey in each player\'s order. Misc points, draws and battle resets don\'t: the same Beys are launched again.', true]
+    ['2.7', 'Points move the match on to the next Bey in each player\'s order. Misc points, draws and battle resets don\'t: the same Beys are launched again.', true],
+    ['2.8', 'Before each battle, both players show each other the Bey they are about to launch, top and bottom, without handing it over. The judge checks it is the next Bey in that player\'s recorded order.', true]
   ]},
   { n: '3', t: 'Deck rules', items: [
     ['3.1', 'A deck is 3 Beys with no repeating parts: no part may appear on more than one Bey in the deck.'],
