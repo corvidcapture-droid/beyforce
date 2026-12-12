@@ -55,48 +55,58 @@ const PRIVACY = `
 <p>Questions or requests: speak to an organiser at any event, or use the contact details on the ticket page.</p>`;
 
 // Rulings: built on the WBO Beyblade X rulebook, with local Beyforce rulings marked.
-const RULES_VERSION = '2026.12-draft';
+const RULES_VERSION = '2026.12-draft-2';
 const RULES = [
   { n: '1', t: 'Scoring and finishes', items: [
     ['1.1', 'A battle ends with one finish. Spin finish: the opposing Bey stops spinning first. 1 point.'],
     ['1.2', 'Over finish: the opposing Bey is knocked into an Over Zone. 2 points.'],
     ['1.3', 'Burst finish: the opposing Bey bursts apart. 2 points.'],
     ['1.4', 'Xtreme finish: the opposing Bey is knocked into the Xtreme Zone. 3 points.'],
-    ['1.5', 'If the judge decides two finishes happened at the same moment, the battle is a draw and is relaunched.'],
+    ['1.5', 'If the judge decides two finishes happened at the same moment, the battle is a draw and is relaunched with the same Beys.'],
     ['1.6', 'Penalty point: a player receives 1 point when their opponent commits a second launch error in the same battle (see 4.3).', 'Beyforce records this with the +1 misc button.']
   ]},
-  { n: '2', t: 'Match formats', items: [
-    ['2.1', 'Every match is a 3on3 deck match: players battle with the Beys in their deck in order (Bey 1 against Bey 1, then 2 against 2, then 3 against 3) and repeat until one player reaches the target.'],
+  { n: '2', t: 'Match setup and deck order', items: [
+    ['2.1', 'Every match is a 3on3 deck match. Players launch their 3 Beys in the order they set, one per battle, until all 3 have played. That is one cycle. Players then set a new order (a reshuffle) and the next cycle begins, until one player reaches the target.'],
     ['2.2', 'Target points: 4 points in Swiss rounds and early top-cut rounds, 7 points in finals, following the WBO standard for Beyblade X.'],
     ['2.3', 'The judge may set a single match to 4 or 7 points when the event schedule requires it, before the first battle.', true],
-    ['2.4', 'Players launch from the B-side or the X-side of the stadium. The judge records the sides at the start of the match.', true]
+    ['2.4', 'Stadium sides: at the start of each match the judge chooses a random method (rock-paper-scissors, a coin toss or a dice roll). The winner chooses the B-side or the X-side. Players stay on those sides for the whole match.', true, 'The judge records the sides in Beyforce, and can swap them on screen if the players set up the other way round.'],
+    ['2.5', 'Before the first battle and at every reshuffle, each player privately sets their deck order and presents their deck to the judge. The judge confirms the deck is legal and matches the registered parts, then records both orders in Beyforce. The opponent doesn\'t see the order.', true],
+    ['2.6', 'Players have 1 minute to set their order before the first battle and at each reshuffle. A player who takes longer may receive a warning; repeated delays can be penalised under 6.2.', true],
+    ['2.7', 'Points move the match on to the next Bey in each player\'s order. Misc points, draws and battle resets don\'t: the same Beys are launched again.', true]
   ]},
   { n: '3', t: 'Deck rules', items: [
     ['3.1', 'A deck is 3 Beys with no repeating parts: no part may appear on more than one Bey in the deck.'],
-    ['3.2', 'Decks are registered in Beyforce before the event and checked by a judge before round 1. A checked deck is locked for the event; changes need a head judge.', true],
-    ['3.3', 'Broken or modified parts are illegal.'],
+    ['3.2', 'Decks are registered in Beyforce before the event and checked by a judge before round 1. A checked deck is locked for the event.', true],
+    ['3.3', 'Broken or modified parts are illegal. A broken part may be replaced with the same part, or with another legal part a judge approves. The judge records the replacement in Beyforce with a reason; battles already played keep the old build.', true],
     ['3.4', 'Banned parts: the Metal Needle (MN) bit. Event organisers may ban further parts for a specific event; these are listed on the event page.', true]
   ]},
   { n: '4', t: 'Launching', items: [
     ['4.1', 'Both players launch together when the countdown reaches the word "shoot" (3, 2, 1, Go Shoot!).'],
-    ['4.2', 'Launch errors include: launching before or after "shoot", launching from outside launch range, missing the stadium or the launch area, a flipped launch, and touching the stadium while launching.'],
+    ['4.2', 'Launch errors include: launching before or after "shoot", launching from outside launch range, missing the stadium or the launch area, a flipped launch, touching the stadium while launching, and a launch self-KO (see 5.3).'],
     ['4.3', 'A first launch error gives the player a pending penalty and the battle is restarted. A second launch error in the same battle gives the opponent 1 point. Launch errors by both players at once never award points.'],
     ['4.4', 'A failed launch (a part comes off before landing, the Bey isn\'t spinning when it lands, or it doesn\'t release) means the battle is restarted.'],
     ['4.5', 'Never obstruct or interfere with the opponent\'s launch. Deliberate interference can lead to disqualification.']
   ]},
-  { n: '5', t: 'Conduct', items: [
-    ['5.1', 'Players must be at their station when called. A player who doesn\'t arrive within 5 minutes of being called may lose the match.', true],
-    ['5.2', 'Unsporting behaviour, arguing with judges or tampering with equipment can be penalised with a warning, a penalty point, loss of the match or disqualification.', true],
-    ['5.3', 'Players under 16 play in the Under 16 division; players 16 and over play in the 16 and over division, based on age on the event day.', true]
+  { n: '5', t: 'Battle resets', items: [
+    ['5.1', 'A battle reset means the battle is relaunched with the same Beys and no points are awarded.'],
+    ['5.2', 'Mid-air contact: if the Beys touch in the air during the launch, before both have touched the stadium, the battle is reset.'],
+    ['5.3', 'Launch self-KO: if a Bey goes into an Over Zone or the Xtreme Zone straight off the launch, before it touches the other Bey and before it completes one full lap of the stadium, it counts as a launch error for that player (see 4.3) and the battle is reset.', true],
+    ['5.4', 'Once the Beys have touched, or a Bey has completed a full lap, a self-KO is a normal finish and the opponent scores it.'],
+    ['5.5', 'If a Bey leaves the stadium completely during a battle (not into an Over Zone or the Xtreme Zone), by any means, the battle is reset.', true]
   ]},
-  { n: '6', t: 'Judging', items: [
-    ['6.1', 'The judge at a station scores each battle in Beyforce as it happens, and confirms the result when a player reaches the target.', true],
-    ['6.2', 'A judge never judges a match they are playing in.', true],
-    ['6.3', 'Judges and organisers can reopen a confirmed result to correct it. Every correction is logged with a reason.', true],
-    ['6.4', 'The head judge has the final say on rulings at an event.']
+  { n: '6', t: 'Conduct', items: [
+    ['6.1', 'Players must be at their station when called. A player who doesn\'t arrive within 5 minutes of being called may lose the match.', true],
+    ['6.2', 'Unsporting behaviour, arguing with judges, deliberate delays or tampering with equipment can be penalised with a warning, a penalty point, loss of the match or disqualification.', true],
+    ['6.3', 'Players under 16 play in the Under 16 division; players 16 and over play in the 16 and over division, based on age on the event day.', true]
   ]},
-  { n: '7', t: 'Disputes', items: [
-    ['7.1', 'A player who disagrees with a ruling tells the station judge before the next battle starts. The station judge can call the head judge.'],
-    ['7.2', 'The head judge\'s decision is final for that event, and is recorded with the ruling number applied.', true]
+  { n: '7', t: 'Judging', items: [
+    ['7.1', 'The judge at a station records both deck orders, scores each battle in Beyforce as it happens, and confirms the result when a player reaches the target.', true],
+    ['7.2', 'A judge never judges a match they are playing in.', true],
+    ['7.3', 'Judges and organisers can reopen a confirmed result to correct it. Every correction is logged with a reason.', true],
+    ['7.4', 'The head judge has the final say on rulings at an event.']
+  ]},
+  { n: '8', t: 'Disputes', items: [
+    ['8.1', 'A player who disagrees with a ruling tells the station judge before the next battle starts. The station judge can call the head judge.'],
+    ['8.2', 'The head judge\'s decision is final for that event, and is recorded with the ruling number applied.', true]
   ]}
 ];
