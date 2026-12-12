@@ -19,6 +19,7 @@ small { color: var(--muted); }
 
 .top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 10px 20px; background: #000000f0; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--fg); text-decoration: none; font-family: var(--f-num); font-weight: 800; font-size: 24px; letter-spacing: .08em; }
+.brand .wordmark { height: 36px; width: auto; display: block; }
 .nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .nav a { color: var(--muted); text-decoration: none; padding: 8px 12px; border-radius: 8px; font-weight: 600; font-size: 14px; }
 .nav a:hover { color: var(--fg); background: var(--panel-2); } .nav a.on { color: #000; background: var(--accent); }
