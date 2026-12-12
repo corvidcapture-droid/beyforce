@@ -314,3 +314,19 @@ create policy saved_decks_read on public.saved_decks for select to authenticated
   using (public.is_organiser() or player_id in (select id from public.players where account_id = auth.uid()));
 grant select on public.saved_decks to authenticated;
 
+-- ---------- Deck order per cycle ----------
+-- At the start of each cycle the judge locks in both players' launch orders. Every non-misc point
+-- then uses the next Bey in order; after all of them have played, the judge sets the next order.
+-- Kept in its own table with no public access, so an opponent can't look the order up.
+create table if not exists public.match_orders (
+  match_id uuid not null references public.matches(id),
+  cycle int not null,
+  side int not null check (side in (1, 2)),
+  beys int[] not null,
+  set_by text not null default '',
+  set_at timestamptz not null default now(),
+  primary key (match_id, cycle, side)
+);
+alter table public.match_orders enable row level security;
+revoke all on public.match_orders from anon, authenticated;
+

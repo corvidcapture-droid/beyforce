@@ -95,8 +95,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
   }
   const creds = { p_judge: J.id, p_pin: J.pin };
   let D, view = tab || 'stations', selStation = sessionStorage.getItem('bf-stn') || null, busy = false;
-  const SEL = JSON.parse(sessionStorage.getItem('bf-sel') || '{}'), DECKS = {};
-  const saveSel = () => sessionStorage.setItem('bf-sel', JSON.stringify(SEL));
+  const DECKS = {};
   await DECK.load();
   const refresh = async () => { D = await loadEvent(eventId); D.battles = await loadBattles(D); };
   const loadBattles = async D => {
@@ -147,22 +146,9 @@ PAGES.judge = async (main, [eventId, tab]) => {
     else results(body);
   };
 
-  function fixBeys(m, bs, lastB, decks) {
-    const pick = {}; pick[m.p1] = lastB.bey1; pick[m.p2] = lastB.bey2;
-    const before = bs.filter(b => b.id !== lastB.id);
-    const md = modal('<div id="fx"></div>');
-    Object.assign(md.el.firstElementChild.style, { width: 'min(94vw, 520px)' });
-    const d = () => {
-      $('#fx', md.el).innerHTML = `<h2 style="margin-top:0">Fix the last battle's Beys</h2>
-        ${[m.p1, m.p2].map((r, k) => { const dk = decks[r] || [], cy = beyCycle(before, k + 1, dk.length || 3); return `<p class="sd"><b>${esc(regName(D, r))}</b></p><div class="picks">${dk.map((b, i) => `<button class="pick ${pick[r] === i + 1 ? 'on' : ''}" data-fp="${i + 1}" data-fr="${r}" ${cy.used.includes(i + 1) ? 'disabled' : ''}><b>${esc(beyTitle(b))}</b><small>${esc(beySub(b))}</small></button>`).join('')}<button class="pick unsure ${pick[r] === 0 ? 'on' : ''}" data-fp="0" data-fr="${r}">Not sure</button></div>`; }).join('')}
-        <div class="row" style="margin-top:12px"><button class="btn primary" id="fx-ok">Save</button><button class="btn ghost" id="fx-no">Cancel</button></div>`;
-      $$('[data-fp]', md.el).forEach(b => b.onclick = () => { pick[b.dataset.fr] = +b.dataset.fp; d(); });
-      $('#fx-no', md.el).onclick = md.close;
-      $('#fx-ok', md.el).onclick = async () => { md.close(); await act('judge_fix_beys', { p_match: m.id, p_bey1: pick[m.p1], p_bey2: pick[m.p2] }, 'Beys corrected'); };
-    };
-    d();
-  }
-
+  // Deck order: at the start of every cycle the judge locks in both players' launch orders.
+  // Each non-misc point uses the next Bey; after all of them, the judge sets the next order.
+  const ORD = {}; // draft orders being entered, per match: { reg: [beyIndex, ...] }
   function scoring(el, s) {
     const ms = D.matches.filter(m => m.station_id === s.id && (m.status === 'queued' || m.status === 'live'));
     if (!ms.length) { el.innerHTML = `<div class="panel"><h2>Stadium ${s.number} is free</h2><p class="muted">The next match will appear here automatically.</p></div>`; return; }
@@ -172,53 +158,75 @@ PAGES.judge = async (main, [eventId, tab]) => {
       rpc('judge_match_decks', { ...creds, p_match: m.id }).then(d => { DECKS[m.id] = d; draw(); }).catch(err => toast(errMsg(err), 'bad'));
       return;
     }
-    const decks = DECKS[m.id];
+    const { decks, orders } = DECKS[m.id];
     const bs = D.battles.filter(b => b.match_id === m.id);
     const bReg = m.b_side || m.p1, xReg = bReg === m.p1 ? m.p2 : m.p1;
-    const sc = reg => reg === m.p1 ? m.score1 : m.score2;
-    const won = m.winner;
-    const isMine = [m.p1, m.p2].some(r => (D.reg.get(r) || {}).player_id === J.id);
-    const sel = SEL[m.id] = SEL[m.id] || {};
     const sideNo = reg => (reg === m.p1 ? 1 : 2);
     const deckOf = reg => decks[reg] || [];
-    // auto-fill the last unused Bey of a cycle
-    for (const reg of [m.p1, m.p2]) {
-      const dk = deckOf(reg), cy = beyCycle(bs, sideNo(reg), dk.length || 3);
-      const free = dk.map((_, i) => i + 1).filter(i => !cy.used.includes(i));
-      if (sel[reg] == null && cy.n === dk.length - 1 && cy.used.length === cy.n && free.length === 1) sel[reg] = free[0];
-      if (sel[reg] > 0 && cy.used.includes(sel[reg])) delete sel[reg];
-    }
-    saveSel();
-    const ready = !won && !isMine && sel[m.p1] != null && sel[m.p2] != null;
-    const picks = reg => {
-      const dk = deckOf(reg), cy = beyCycle(bs, sideNo(reg), dk.length || 3);
-      return `<div class="picks">${dk.map((b, i) => { const used = cy.used.includes(i + 1); return `<button class="pick ${sel[reg] === i + 1 ? 'on' : ''}" data-pick="${i + 1}" data-pr="${reg}" ${used || won || isMine ? 'disabled' : ''} aria-pressed="${sel[reg] === i + 1}"><b>${esc(beyTitle(b))}</b><small>${used ? 'Used this cycle' : esc(beySub(b))}</small></button>`; }).join('')}
-        <button class="pick unsure ${sel[reg] === 0 ? 'on' : ''}" data-pick="0" data-pr="${reg}" ${won || isMine ? 'disabled' : ''}>Not sure</button></div>`;
+    const size = deckOf(m.p1).length || 3;
+    const played = bs.filter(b => b.finish !== 'misc').length, cyc = Math.floor(played / size), pos = played % size;
+    const locked = { [m.p1]: orders[`${cyc}:1`], [m.p2]: orders[`${cyc}:2`] };
+    const isLocked = !!(locked[m.p1] && locked[m.p2]);
+    const won = m.winner;
+    const isMine = [m.p1, m.p2].some(r => (D.reg.get(r) || {}).player_id === J.id);
+    const editing = ORD[m.id] && ORD[m.id].editing;
+    const setting = !won && !isMine && (!isLocked || editing);
+    if (setting && !ORD[m.id]) ORD[m.id] = { [m.p1]: [], [m.p2]: [] };
+    const draft = ORD[m.id] || {};
+    const sc = reg => reg === m.p1 ? m.score1 : m.score2;
+    const ready = !won && !isMine && isLocked && !editing;
+    const orderBox = reg => {
+      const dk = deckOf(reg), o = draft[reg] || [];
+      const unknown = o.length && o.every(x => x === 0);
+      return `<div class="ordset"><div class="ordslots">${dk.map((_, i) => `<span class="oslot ${o[i] != null ? 'on' : ''}"><small>${i + 1}${['st', 'nd', 'rd'][i] || 'th'}</small>${o[i] > 0 ? esc(beyTitle(dk[o[i] - 1])) : o[i] === 0 ? '?' : ''}</span>`).join('')}</div>
+        <div class="picks">${dk.map((b, i) => { const at = o.indexOf(i + 1); return `<button class="pick ${at >= 0 ? 'on' : ''}" data-ob="${i + 1}" data-or="${reg}" ${unknown ? 'disabled' : ''}><b>${at >= 0 ? `<span class="onum">${at + 1}</span>` : ''}${esc(beyTitle(b))}</b><small>${esc(beySub(b))}</small></button>`; }).join('')}</div>
+        <div class="row"><button class="btn small ghost" data-oclr="${reg}">Clear</button><button class="btn small ghost" data-ounk="${reg}">Order not seen</button></div></div>`;
+    };
+    const orderView = reg => {
+      const dk = deckOf(reg), o = locked[reg] || [];
+      return `<div class="ordrow">${o.map((v, i) => `<div class="ochip ${i < pos ? 'done' : i === pos && !won ? 'now' : ''}"><small>${i < pos ? 'Played' : i === pos && !won ? 'Up now' : 'Next'}</small><b>${v > 0 ? esc(beyTitle(dk[v - 1])) : '?'}</b>${v > 0 ? `<span>${esc(beySub(dk[v - 1]))}</span>` : ''}</div>`).join('')}</div>`;
     };
     const side = (reg, cls, lbl) => `<div class="side ${cls} ${won === reg ? 'won' : ''}"><div class="sl">${lbl}</div><div class="row spread" style="align-items:flex-end"><div class="nm">${esc(regName(D, reg))}</div><div class="score">${sc(reg)}</div></div>
       <div class="nextbey">${won === reg ? 'Winner' : ''}</div>
-      ${picks(reg)}
+      ${setting ? orderBox(reg) : isLocked ? orderView(reg) : ''}
       <div class="fins">${['spin', 'over', 'burst', 'extreme'].map(f => `<button data-f="${f}" data-r="${reg}" ${!ready ? 'disabled' : ''}>${FIN[f].label}<b>+${FIN[f].pts}</b></button>`).join('')}
       <button class="misc" data-f="misc" data-r="${reg}" ${won || isMine ? 'disabled' : ''}>+1 Misc</button></div></div>`;
-    const beyName = (b, side) => { const build = side === 1 ? b.bey1_build : b.bey2_build, v = side === 1 ? b.bey1 : b.bey2; return v === 0 ? '?' : build ? beyTitle(build) : '–'; };
-    const lastB = bs.filter(b => b.finish !== 'misc').slice(-1)[0];
+    const beyName = (b, sd) => { const build = sd === 1 ? b.bey1_build : b.bey2_build, v = sd === 1 ? b.bey1 : b.bey2; return v === 0 ? '?' : build ? beyTitle(build) : '–'; };
+    const complete = reg => (draft[reg] || []).length === deckOf(reg).length;
     el.innerHTML = `<div class="panel">
       <div class="judge-bar"><div><b>${m.stage === 'cut' ? 'Top cut' : 'Round ' + m.round_no}</b> <small>${esc((D.divisions.find(d => d.id === m.division_id) || {}).name || '')}</small></div>
         <div class="row"><span class="muted">First to</span><div class="seg" role="group" aria-label="Points to win">${[4, 7].map(t => `<button data-t="${t}" class="${m.target === t ? 'on' : ''}" aria-pressed="${m.target === t}">${t}</button>`).join('')}</div>
         <button class="btn" data-swap>Swap sides</button></div></div>
       ${isMine ? '<div class="note bad"><p>You are playing in this match, so you can\'t score it. Hand the station over.</p></div>' : ''}
-      ${!won && !isMine && !ready ? '<p class="pickhint">When the players show their Beys, tap each one. Then tap the finish.</p>' : ''}
+      ${setting ? `<div class="pickhint">${editing ? `<b>Editing the order for cycle ${cyc + 1}.</b> Battles already played in this cycle will follow the corrected order.` : played ? `<b>Reshuffle.</b> All ${size} Beys have played. Each player shows you their new order: tap their Beys in launch order.` : '<b>Before the first battle:</b> each player shows you their deck order. Tap their Beys in launch order.'}</div>` : ''}
       <div class="sides">${side(bReg, 'b', 'B-SIDE (LEFT)')}${side(xReg, 'x', 'X-SIDE (RIGHT)')}</div>
-      ${lastB ? `<p class="muted lastb">Last battle: B ${esc(beyName(lastB, sideNo(bReg)))} v X ${esc(beyName(lastB, sideNo(xReg)))} <button class="btn small ghost" data-fixb ${isMine ? 'disabled' : ''}>Fix</button></p>` : ''}
-      <div class="row spread" style="margin-top:14px"><div class="row"><button class="btn" data-undo ${bs.length ? '' : 'disabled'}>Undo</button><button class="btn ghost" data-relaunch>Draw / relaunch</button><button class="btn ghost" data-rpart ${isMine ? 'disabled' : ''}>Replace part</button></div>
+      ${setting ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-olock ${complete(m.p1) && complete(m.p2) ? '' : 'disabled'}>${editing ? 'Save order' : 'Lock in both orders'}</button>${editing ? '<button class="btn ghost" data-ocancel>Cancel</button>' : ''}</div>` : ''}
+      <div class="row spread" style="margin-top:14px"><div class="row"><button class="btn" data-undo ${bs.length ? '' : 'disabled'}>Undo</button><button class="btn ghost" data-relaunch>Draw / relaunch</button>
+        ${isLocked && !setting && !won ? '<button class="btn ghost" data-oedit>Edit order</button>' : ''}<button class="btn ghost" data-rpart ${isMine ? 'disabled' : ''}>Replace part</button></div>
         <button class="btn primary" data-confirm ${won ? '' : 'disabled'}>Confirm result</button></div>
       <div class="log">${bs.map(b => `<span class="${b.b_side === b.scorer ? 'b' : 'x'}">${b.seq}. ${esc(regName(D, b.scorer).split(' ')[0])} ${FIN[b.finish].label}${b.reason ? ' (' + esc(b.reason) + ')' : ''} +${b.points}${b.finish !== 'misc' ? ` <small>${esc(beyName(b, sideNo(bReg)))} v ${esc(beyName(b, sideNo(xReg)))}</small>` : ''}</span>`).join('') || 'No battles yet.'}</div>
       ${ms.length > 1 ? `<p class="muted">${ms.length - 1} more match${ms.length > 2 ? 'es' : ''} waiting at this stadium.</p>` : ''}</div>`;
-    $$('[data-pick]', el).forEach(b => b.onclick = () => { const r = b.dataset.pr, v = +b.dataset.pick; sel[r] = sel[r] === v ? undefined : v; if (sel[r] === undefined) delete sel[r]; saveSel(); draw(); });
-    if ($('[data-fixb]', el)) $('[data-fixb]', el).onclick = () => fixBeys(m, bs, lastB, decks);
+    // order entry
+    $$('[data-ob]', el).forEach(b => b.onclick = () => {
+      const r = b.dataset.or, v = +b.dataset.ob, o = draft[r] = (draft[r] || []).filter(x => x !== 0);
+      const at = o.indexOf(v); if (at >= 0) o.splice(at); else o.push(v);
+      const dk = deckOf(r); if (o.length === dk.length - 1) { const left = dk.map((_, i) => i + 1).find(i => !o.includes(i)); o.push(left); }
+      draw();
+    });
+    $$('[data-oclr]', el).forEach(b => b.onclick = () => { draft[b.dataset.oclr] = []; draw(); });
+    $$('[data-ounk]', el).forEach(b => b.onclick = () => { draft[b.dataset.ounk] = deckOf(b.dataset.ounk).map(() => 0); draw(); });
+    if ($('[data-olock]', el)) $('[data-olock]', el).onclick = async () => {
+      try {
+        await rpc('judge_set_order', { ...creds, p_match: m.id, p_order1: draft[m.p1], p_order2: draft[m.p2] });
+        delete ORD[m.id]; DECKS[m.id] = await rpc('judge_match_decks', { ...creds, p_match: m.id });
+        toast(editing ? 'Order corrected' : 'Orders locked in', 'good'); await refresh(); draw();
+      } catch (err) { toast(errMsg(err), 'bad'); }
+    };
+    if ($('[data-ocancel]', el)) $('[data-ocancel]', el).onclick = () => { delete ORD[m.id]; draw(); };
+    if ($('[data-oedit]', el)) $('[data-oedit]', el).onclick = () => { ORD[m.id] = { editing: true, [m.p1]: [...locked[m.p1]], [m.p2]: [...locked[m.p2]] }; draw(); };
     $('[data-rpart]', el).onclick = () => replacePartModal([m.p1, m.p2].map(r => ({ reg: r, name: regName(D, r), deck: deckOf(r) })), async args => {
-      const r = await rpc('judge_replace_part', { ...creds, ...args }); toast('Part replaced', 'good');
-      DECKS[m.id] = await rpc('judge_match_decks', { ...creds, p_match: m.id }); draw(); return r;
+      await rpc('judge_replace_part', { ...creds, ...args }); toast('Part replaced', 'good');
+      DECKS[m.id] = await rpc('judge_match_decks', { ...creds, p_match: m.id }); draw();
     });
     $$('[data-f]', el).forEach(b => b.onclick = async () => {
       let reason = '';
@@ -226,14 +234,12 @@ PAGES.judge = async (main, [eventId, tab]) => {
         reason = await ask('Misc point', field('mr', 'Reason', `<select id="mr">${MISC_REASONS.map(r => `<option>${r}</option>`).join('')}</select>`), 'Add point');
         if (!reason) return;
       }
-      const misc = b.dataset.f === 'misc';
-      const ok = await act('judge_score', { p_match: m.id, p_scorer: b.dataset.r, p_finish: b.dataset.f, p_reason: reason, p_bey1: misc ? null : sel[m.p1], p_bey2: misc ? null : sel[m.p2] });
-      if (ok && !misc) { delete SEL[m.id]; saveSel(); draw(); }
+      act('judge_score', { p_match: m.id, p_scorer: b.dataset.r, p_finish: b.dataset.f, p_reason: reason });
     });
     $$('[data-t]', el).forEach(b => b.onclick = () => act('judge_set', { p_match: m.id, p_target: +b.dataset.t, p_swap: false }));
     $('[data-swap]', el).onclick = () => act('judge_set', { p_match: m.id, p_target: null, p_swap: true });
     $('[data-undo]', el).onclick = () => act('judge_undo', { p_match: m.id });
-    $('[data-relaunch]', el).onclick = () => toast('Draw: nothing recorded. Relaunch with the same Beys, they stay selected.');
+    $('[data-relaunch]', el).onclick = () => toast('Draw: nothing recorded. Relaunch the same Beys.');
     $('[data-confirm]', el).onclick = async () => {
       const ok = await ask('Confirm result', `<p style="font-size:20px"><b>${esc(regName(D, m.winner))}</b> wins ${Math.max(m.score1, m.score2)}–${Math.min(m.score1, m.score2)}</p><p class="muted">You can correct it later from Results if needed.</p>`, 'Confirm');
       if (ok) act('judge_confirm', { p_match: m.id }, 'Result confirmed');
