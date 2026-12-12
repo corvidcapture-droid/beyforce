@@ -71,7 +71,7 @@ PAGES.account = async (main, [sub, arg]) => {
     <p class="muted">${esc(S.user.email)}${S.account && S.account.is_organiser ? ' · <span class="chip warn">Organiser</span>' : ''}</p>
     <h2>Players</h2>
     ${S.players.length ? `<div class="grid">${S.players.map(p => `<div class="panel"><div class="row spread"><div><b style="font-size:18px">${esc(playerName(p))}</b>${p.nickname ? ` <span class="chip">${esc(p.nickname)}</span>` : ''}<br><small>${esc(p.id)} · age ${ageOn(p.dob)} · shown as ${esc(shownName(p))}</small></div>${p.judge_level ? `<span class="chip judge-badge">${p.judge_level === 'head' ? 'Head judge' : 'Judge'}</span>` : ''}</div>
-      <div class="row" style="margin-top:12px"><a class="btn small" href="#/account/card/${p.id}">QR player ID</a><a class="btn small" href="#/next/${p.id}">Next match</a><a class="btn small ghost" href="#/account/player/${p.id}">Edit</a></div></div>`).join('')}</div>` : '<p class="muted">No player profiles yet.</p>'}
+      <div class="row" style="margin-top:12px"><a class="btn small" href="#/account/card/${p.id}">QR player ID</a><a class="btn small" href="#/next/${p.id}">Next match</a><a class="btn small" href="#/player/${p.id}">Decks and stats</a><a class="btn small ghost" href="#/account/player/${p.id}">Edit</a></div></div>`).join('')}</div>` : '<p class="muted">No player profiles yet.</p>'}
     <details class="panel" ${S.players.length ? '' : 'open'}><summary style="cursor:pointer;font-weight:700">Add a player</summary>
       <form id="addp" style="margin-top:14px">${playerForm()}<button class="btn primary">Add player</button></form></details>
     ${S.players.length > 1 ? `<p><a class="btn" href="#/account/card/all">Print all QR player IDs</a></p>` : ''}
@@ -150,8 +150,13 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
 
   if (existing) {
     main.innerHTML = `<section class="wrap narrow"><a href="#/account">← Account</a><h1>Edit deck</h1><p class="muted">${esc(ev.name)} · ${esc(playerId)}</p>
-      <div id="deck"></div><div id="dstat"></div><button class="btn primary" id="save">Save deck</button></section>`;
-    const ed = DECK.editor($('#deck'), existing.deck, { banned, size, onStatus: s => deckStatus(s, blocking) });
+      <div id="pickdeck"></div><div id="deck"></div><div id="dstat"></div><button class="btn primary" id="save">Save deck</button></section>`;
+    let ed = DECK.editor($('#deck'), existing.deck, { banned, size, onStatus: s => deckStatus(s, blocking) });
+    const saved = await loadSavedDecks([playerId]);
+    if (saved.length && existing.deck_status !== 'verified') {
+      $('#pickdeck').innerHTML = field('r-saved', 'Load one of your saved decks', `<select id="r-saved"><option value="">Keep the deck below</option>${saved.map(d => `<option value="${d.id}">${esc(d.name)}${d.equipped ? ' (equipped)' : ''}</option>`).join('')}</select>`);
+      $('#r-saved').onchange = e => { const d = saved.find(x => x.id === e.target.value); ed = DECK.editor($('#deck'), d ? d.deck : existing.deck, { banned, size, onStatus: s => deckStatus(s, blocking) }); };
+    }
     $('#save').onclick = async () => { try { await rpc('update_deck', { p_reg: existing.id, p_deck: ed.get() }); toast('Deck saved', 'good'); go('#/account'); } catch (err) { toast(errMsg(err), 'bad'); } };
     return;
   }
@@ -172,7 +177,8 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
       ${field('r-email', 'Checkout email (not needed for door codes)', `<input id="r-email" type="email" value="${esc(S.user.email)}">`)}
     </div>
     <div class="panel"><h2>3. Deck</h2><p class="muted">${size} Beys, no repeating parts.${banned.length ? ' Banned here: ' + banned.map(b => esc(DECK.label({ id: b }))).join(', ') + '.' : ''} A judge checks it at the event.</p>
-      <div id="deck"></div><div id="dstat"></div></div>
+      <div id="pickdeck"></div><div id="deck"></div><div id="dstat"></div>
+      <label class="check"><input type="checkbox" id="r-savedeck"><span>Save this deck to the player's decks</span></label></div>
     <div class="panel"><h2>4. Waiver and consent</h2>
       <div class="waiver-text">${WAIVER.body}</div>
       <p><small>Wording version ${esc(WAIVER.version)}</small></p>
@@ -186,14 +192,22 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
     </div>
     <button class="btn primary" id="go" style="width:100%">Register</button></form></section>`;
 
-  const ed = DECK.editor($('#deck'), null, { banned, size, onStatus: s => deckStatus(s, blocking) });
+  let ed = DECK.editor($('#deck'), null, { banned, size, onStatus: s => deckStatus(s, blocking) });
+  const allSaved = await loadSavedDecks(free.map(p => p.id));
+  const deckPicker = () => {
+    const pid = $('#r-player').value, mine = allSaved.filter(d => d.player_id === pid), eq = mine.find(d => d.equipped);
+    $('#pickdeck').innerHTML = mine.length ? field('r-saved', 'Start from a saved deck', `<select id="r-saved"><option value="">Empty deck</option>${mine.map(d => `<option value="${d.id}" ${eq && d.id === eq.id ? 'selected' : ''}>${esc(d.name)}${d.equipped ? ' (equipped)' : ''}</option>`).join('')}</select>`) : '';
+    const load = () => { const d = mine.find(x => x.id === ($('#r-saved') || {}).value); ed = DECK.editor($('#deck'), d ? d.deck : null, { banned, size, onStatus: s => deckStatus(s, blocking) }); };
+    if ($('#r-saved')) $('#r-saved').onchange = load;
+    load();
+  };
   const whoNote = () => {
     const p = free.find(x => x.id === $('#r-player').value);
     const minor = p && ageOn(p.dob) < 18;
     $('#who').innerHTML = minor ? `<div class="note"><p>${esc(p.first_name)} is under 18, so a parent or legal guardian signs below.</p></div>` : '';
     return minor;
   };
-  $('#r-player').onchange = whoNote; whoNote();
+  $('#r-player').onchange = () => { whoNote(); deckPicker(); }; whoNote(); deckPicker();
   const pad = sigPad($('#sig')); $('#sig-clear').onclick = () => pad.clear();
   $('#reg').onsubmit = async e => {
     e.preventDefault();
@@ -207,6 +221,10 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
     try {
       await rpc('register_player', { p_event: ev.id, p_player: $('#r-player').value, p_code: $('#r-code').value, p_email: $('#r-email').value, p_deck: deck,
         p_waiver: { signer_name: $('#w-name').value, signer_role: minor ? 'guardian' : 'self', signature: pad.data(), agree: true, data_consent: true, media_consent: $('#w-media').checked, version: WAIVER.version } });
+      if ($('#r-savedeck').checked) {
+        try { await rpc('save_deck', { p_player: $('#r-player').value, p_id: null, p_name: `${ev.name} deck`.slice(0, 40), p_deck: deck, p_equip: null }); }
+        catch (err) { toast('Registered, but the deck could not be saved: ' + errMsg(err), 'bad'); }
+      }
       toast('Registered', 'good'); go('#/account');
     } catch (err) { toast(errMsg(err), 'bad'); $('#go').disabled = false; }
   };
@@ -231,4 +249,47 @@ function sigPad(canvas) {
   const end = () => { drawing = false; };
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
   return { clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; }, empty: () => !dirty, data: () => canvas.toDataURL('image/png') };
+}
+
+
+/* ---- Saved decks: named decks a player keeps, one equipped, reused when registering ---- */
+async function loadSavedDecks(pids) {
+  if (!pids.length) return [];
+  return await q(sb.from('saved_decks').select('id, player_id, name, deck, equipped, updated_at').in('player_id', pids).eq('archived', false).order('equipped', { ascending: false }).order('updated_at', { ascending: false }));
+}
+const deckLine = bey => `${beyTitle(bey)} ${beySub(bey)}`.trim();
+function deckModal(playerId, row, onSaved) {
+  const md = modal(`<h2 style="margin-top:0">${row ? 'Edit deck' : 'New deck'}</h2>
+    ${field('dk-name', 'Deck name', `<input id="dk-name" maxlength="40" placeholder="Attack deck" value="${esc(row ? row.name : '')}">`)}
+    <div id="dk-ed"></div><div id="dk-st"></div>
+    <label class="check"><input type="checkbox" id="dk-eq" ${!row || row.equipped ? 'checked' : ''}><span>Equip this deck (used by default when registering)</span></label>
+    <div class="row"><button class="btn primary" id="dk-save">Save deck</button><button class="btn ghost" id="dk-no">Cancel</button></div>`);
+  Object.assign(md.el.firstElementChild.style, { width: 'min(96vw, 720px)', maxHeight: '92vh', overflowY: 'auto' });
+  const ed = DECK.editor($('#dk-ed', md.el), row ? row.deck : null, { banned: [], size: 3, onStatus: st => { const el = $('#dk-st', md.el); if (!el) return; const msgs = [st.dups ? 'A part is used more than once (highlighted). Each part can only appear once.' : '', st.incomplete ? 'Some Beys are missing parts. You can still save it as a draft.' : ''].filter(Boolean); el.innerHTML = msgs.length ? `<div class="note"><p>${msgs.join('<br>')}</p></div>` : ''; } });
+  $('#dk-no', md.el).onclick = md.close;
+  $('#dk-save', md.el).onclick = async () => {
+    try {
+      await rpc('save_deck', { p_player: playerId, p_id: row ? row.id : null, p_name: $('#dk-name', md.el).value, p_deck: ed.get(), p_equip: $('#dk-eq', md.el).checked });
+      md.close(); toast('Deck saved', 'good'); onSaved && onSaved();
+    } catch (err) { toast(errMsg(err), 'bad'); }
+  };
+}
+// Panel listing a player's decks with view / edit / equip / remove
+async function savedDecksPanel(el, playerId, title = 'Your decks') {
+  await DECK.load();
+  const rows = await loadSavedDecks([playerId]);
+  el.innerHTML = `<div class="panel"><div class="row spread"><h3 style="margin:0">${esc(title)}</h3><button class="btn small primary" data-dnew>New deck</button></div>
+    <p class="muted" style="margin:6px 0 12px">Only you and organisers can see these. The equipped deck fills in automatically when you register.</p>
+    ${rows.length ? rows.map(r => `<div class="sdeck ${r.equipped ? 'eq' : ''}"><div class="row spread"><div><b>${esc(r.name)}</b>${r.equipped ? ' <span class="chip good">Equipped</span>' : ''}</div>
+      <div class="row">${r.equipped ? '' : `<button class="btn small" data-deq="${r.id}">Equip</button>`}<button class="btn small ghost" data-ded="${r.id}">Edit</button><button class="btn small ghost" data-drm="${r.id}">Remove</button></div></div>
+      <ol class="sdeck-beys">${(r.deck || []).map(b => `<li>${esc(deckLine(b))}</li>`).join('')}</ol></div>`).join('') : '<p class="muted">No saved decks yet.</p>'}</div>`;
+  const again = () => savedDecksPanel(el, playerId, title);
+  $('[data-dnew]', el).onclick = () => deckModal(playerId, null, again);
+  $$('[data-ded]', el).forEach(b => b.onclick = () => deckModal(playerId, rows.find(r => r.id === b.dataset.ded), again));
+  $$('[data-deq]', el).forEach(b => b.onclick = async () => { try { await rpc('equip_deck', { p_id: b.dataset.deq }); toast('Deck equipped', 'good'); again(); } catch (err) { toast(errMsg(err), 'bad'); } });
+  $$('[data-drm]', el).forEach(b => b.onclick = async () => {
+    const r = rows.find(x => x.id === b.dataset.drm);
+    if (!await ask('Remove deck', `<p>Remove <b>${esc(r.name)}</b> from your decks? Event registrations that used it keep their own copy.</p>`, 'Remove')) return;
+    try { await rpc('archive_deck', { p_id: r.id }); toast('Deck removed', 'good'); again(); } catch (err) { toast(errMsg(err), 'bad'); }
+  });
 }

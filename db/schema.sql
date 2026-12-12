@@ -292,3 +292,25 @@ grant select, update on public.players to authenticated;
 grant select, insert, update, delete on public.parts, public.events, public.divisions, public.tickets, public.registrations, public.stations, public.rounds, public.matches, public.battles to authenticated;
 grant select on public.waivers, public.audit_log to authenticated;
 grant usage on all sequences in schema public to authenticated;
+
+-- ---------- Saved decks ----------
+-- A player can keep several named decks, mark one as equipped, and use them when registering.
+-- Removing a deck archives it (kept for history), so nothing is ever hard-deleted.
+create table if not exists public.saved_decks (
+  id uuid primary key default gen_random_uuid(),
+  player_id text not null references public.players(id),
+  name text not null check (length(trim(name)) between 1 and 40),
+  deck jsonb not null default '[]',
+  equipped boolean not null default false,
+  archived boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists saved_decks_player on public.saved_decks(player_id);
+create unique index if not exists saved_decks_one_equipped on public.saved_decks(player_id) where equipped and not archived;
+alter table public.saved_decks enable row level security;
+drop policy if exists saved_decks_read on public.saved_decks;
+create policy saved_decks_read on public.saved_decks for select to authenticated
+  using (public.is_organiser() or player_id in (select id from public.players where account_id = auth.uid()));
+grant select on public.saved_decks to authenticated;
+

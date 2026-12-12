@@ -72,7 +72,14 @@ function sparkline(hist) {
 PAGES.player = async (main, [pid]) => {
   main.innerHTML = '<section class="wrap"><p class="muted">Loading…</p></section>';
   const C = await loadStats();
-  if (!C.player.has(pid)) { main.innerHTML = `<section class="wrap"><h1>Player not found</h1><p class="muted">No results for ${esc(pid)} yet.</p></section>`; return; }
+  const own = S.user && ((S.players || []).some(p => p.id === pid) || (S.account && S.account.is_organiser));
+  if (!C.player.has(pid)) {
+    if (!own) { main.innerHTML = `<section class="wrap"><h1>Player not found</h1><p class="muted">No results for ${esc(pid)} yet.</p></section>`; return; }
+    const me = (S.players || []).find(p => p.id === pid);
+    main.innerHTML = `<section class="wrap"><a href="#/account">← Account</a><h1>${esc(me ? shownName(me) : pid)}</h1><div id="pdecks"></div><div class="panel"><p class="muted" style="margin:0">No event results yet. Stats appear here after the first event.</p></div></section>`;
+    savedDecksPanel($('#pdecks'), pid, (S.players || []).some(p => p.id === pid) ? 'Your decks' : 'Saved decks');
+    return;
+  }
   const f = { season: '', division: '', region: '', tier: '' };
   const draw = () => {
     const s = BF_S.playerStats(C, pid, F(f));
@@ -80,6 +87,7 @@ PAGES.player = async (main, [pid]) => {
     const faults = Object.entries(s.faults).sort((a, b) => b[1] - a[1]);
     const stat = (v, l) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
     main.innerHTML = `<section class="wrap"><a href="#/rankings">← Rankings</a><h1>${esc(s.name)}</h1>
+      ${own ? '<div id="pdecks"></div>' : ''}
       ${statFilters(C, f, { allSeasons: true })}
       <div class="kpis">${stat(s.rating, 'Skill rating')}${stat(s.events, 'Events')}${stat(s.best ? '#' + s.best : '—', 'Best finish')}${stat(s.titles, 'Titles')}${stat(s.podiums, 'Podiums')}
         ${stat(`${s.wins}–${s.matches - s.wins}`, 'Match W–L')}${stat(pct(s.matches ? s.wins / s.matches : null), 'Match win rate')}${stat(`${s.battlesWon}–${s.battlesLost}`, 'Battles W–L')}</div>
@@ -116,6 +124,7 @@ PAGES.player = async (main, [pid]) => {
       <div class="panel"><h3>Recent matches</h3>${s.recent.length ? `<table class="t"><tbody>${s.recent.map(x => `<tr><td>${x.bye ? 'Bye' : `${x.won ? '<b class="wl w">W</b>' : '<b class="wl l">L</b>'} vs ${plink(x.oppPid, (C.player.get(x.oppPid) || {}).name)}`}<br><small class="muted">${esc((C.ev.get(x.m.event_id) || {}).name || '')} · ${x.m.stage === 'cut' ? 'Top cut' : 'Round ' + x.m.round_no}</small></td><td class="num">${x.bye ? '' : `${x.for}–${x.against}`}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No matches yet.</p>'}</div>
     </section>`;
     $$('.sfilters select').forEach(sl => sl.onchange = () => { readFilters(f); draw(); });
+    if (own) savedDecksPanel($('#pdecks'), pid, (S.players || []).some(p => p.id === pid) ? 'Your decks' : 'Saved decks');
   };
   draw();
 };

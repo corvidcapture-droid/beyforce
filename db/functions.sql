@@ -512,5 +512,52 @@ grant execute on function public.admin_replace_part to authenticated;
 
 grant execute on function public.stats_data to anon, authenticated;
 
+create or replace function public.save_deck(p_player text, p_id uuid, p_name text, p_deck jsonb, p_equip boolean default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid := p_id; probs text[];
+begin
+  if not exists (select 1 from public.players where id = p_player and (account_id = auth.uid() or public.is_organiser())) then
+    raise exception 'Not your player profile' using errcode = 'P0001'; end if;
+  if coalesce(trim(p_name), '') = '' then raise exception 'Give the deck a name' using errcode = 'P0001'; end if;
+  if jsonb_typeof(p_deck) <> 'array' or jsonb_array_length(p_deck) = 0 then raise exception 'Add at least one Bey' using errcode = 'P0001'; end if;
+  probs := public.deck_problems(p_deck, '{}', jsonb_array_length(p_deck));
+  if exists (select 1 from unnest(probs) x where x like '% is used on Bey %' or x like '%unknown part%') then
+    raise exception 'Deck problem: %', array_to_string(probs, '; ') using errcode = 'P0001'; end if;
+  if v_id is null then
+    insert into public.saved_decks (player_id, name, deck) values (p_player, left(trim(p_name), 40), p_deck) returning id into v_id;
+    if not exists (select 1 from public.saved_decks where player_id = p_player and equipped and not archived) then p_equip := true; end if;
+  else
+    update public.saved_decks set name = left(trim(p_name), 40), deck = p_deck, updated_at = now() where id = v_id and player_id = p_player and not archived;
+    if not found then raise exception 'Deck not found' using errcode = 'P0001'; end if;
+  end if;
+  if p_equip then
+    update public.saved_decks set equipped = false where player_id = p_player and equipped and id <> v_id;
+    update public.saved_decks set equipped = true where id = v_id;
+  end if;
+  return v_id;
+end $$;
+
+create or replace function public.equip_deck(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_player text;
+begin
+  select player_id into v_player from public.saved_decks where id = p_id and not archived
+    and (public.is_organiser() or player_id in (select id from public.players where account_id = auth.uid()));
+  if v_player is null then raise exception 'Deck not found' using errcode = 'P0001'; end if;
+  update public.saved_decks set equipped = false where player_id = v_player and equipped and id <> p_id;
+  update public.saved_decks set equipped = true, updated_at = now() where id = p_id;
+end $$;
+
+create or replace function public.archive_deck(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.saved_decks set archived = true, equipped = false, updated_at = now() where id = p_id
+    and (public.is_organiser() or player_id in (select id from public.players where account_id = auth.uid()));
+  if not found then raise exception 'Deck not found' using errcode = 'P0001'; end if;
+end $$;
+
+revoke execute on function public.save_deck, public.equip_deck, public.archive_deck from public, anon;
+grant execute on function public.save_deck, public.equip_deck, public.archive_deck to authenticated;
+
 -- (realtime publication is Supabase-only)
 alter publication supabase_realtime add table public.matches, public.battles, public.stations, public.rounds;
