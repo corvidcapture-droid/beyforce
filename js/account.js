@@ -11,8 +11,10 @@ function authForm(main, after) {
         ${field('a-pw', 'Password', `<input id="a-pw" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" minlength="8" required>`, mode === 'up' ? 'At least 8 characters.' : '')}
         <button class="btn primary">${mode === 'in' ? 'Sign in' : 'Create account'}</button>
       </form>
+      ${mode === 'in' ? '<p><a href="#" id="forgot">Forgot password?</a></p>' : ''}
       <p>${mode === 'in' ? 'New here? <a href="#" id="sw">Create an account</a>' : 'Already have an account? <a href="#" id="sw">Sign in</a>'}</p></section>`;
     $('#sw').onclick = e => { e.preventDefault(); mode = mode === 'in' ? 'up' : 'in'; draw(); };
+    if ($('#forgot')) $('#forgot').onclick = e => { e.preventDefault(); forgotForm(main, $('#a-email').value.trim(), draw); };
     $('#auth').onsubmit = async e => {
       e.preventDefault();
       const email = $('#a-email').value.trim(), password = $('#a-pw').value;
@@ -31,6 +33,40 @@ function authForm(main, after) {
   };
   draw();
 }
+
+function forgotForm(main, email, back) {
+  main.innerHTML = `<section class="wrap narrow"><h1>Reset your password</h1>
+    <p class="muted">Enter the email you signed up with. We'll email you a link to choose a new password.</p>
+    <form class="panel" id="fpw">${field('f-email', 'Email', `<input id="f-email" type="email" autocomplete="email" required value="${esc(email || '')}">`)}
+      <button class="btn primary">Send reset link</button></form>
+    <p><a href="#" id="fback">← Back to sign in</a></p></section>`;
+  $('#fback').onclick = e => { e.preventDefault(); back(); };
+  $('#fpw').onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('#fpw button'); btn.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail($('#f-email').value.trim(), { redirectTo: location.origin + location.pathname + '?reset=1' });
+    btn.disabled = false;
+    if (error) return toast(errMsg(error), 'bad');
+    $('#fpw').outerHTML = `<div class="note good"><p>If an account uses that email, a reset link is on its way. Open it on this device. Check your spam folder if it hasn't arrived in a few minutes.</p></div>`;
+  };
+}
+
+PAGES.reset = async main => {
+  const { data } = await sb.auth.getSession();
+  if (!data.session) { main.innerHTML = `<section class="wrap narrow"><h1>Reset your password</h1><div class="note bad"><p>This reset link has expired or was already used. Request a new one from the sign-in page.</p></div><a class="btn" href="#/account">Sign in</a></section>`; return; }
+  main.innerHTML = `<section class="wrap narrow"><h1>Choose a new password</h1>
+    <form class="panel" id="npw">
+      ${field('n-pw', 'New password', '<input id="n-pw" type="password" autocomplete="new-password" minlength="8" required>', 'At least 8 characters.')}
+      ${field('n-pw2', 'Type it again', '<input id="n-pw2" type="password" autocomplete="new-password" minlength="8" required>')}
+      <button class="btn primary">Save new password</button></form></section>`;
+  $('#npw').onsubmit = async e => {
+    e.preventDefault();
+    if ($('#n-pw').value !== $('#n-pw2').value) return toast('The passwords don\'t match', 'bad');
+    const { error } = await sb.auth.updateUser({ password: $('#n-pw').value });
+    if (error) return toast(errMsg(error), 'bad');
+    toast('Password changed', 'good'); RECOVERY = false; await loadAccount(); refreshNav(); go('#/account');
+  };
+};
 
 async function saveNickname(id) {
   const nick = $('#p-nick').value.trim(), show = ($('input[name=p-show]:checked') || {}).value === 'nick';
