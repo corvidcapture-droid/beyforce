@@ -223,10 +223,12 @@ h1 .accent, .accent { color: var(--accent); }
 .scan.wide, .wide { max-width: 640px; width: 100%; max-height: 88vh; overflow-y: auto; }
 
 /* Bey picks on the judge screen */
-.picks { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 4px 0 10px; }
+.picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 0 10px; }
 .pick { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; min-height: 48px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--fg); font: inherit; cursor: pointer; width: 100%; }
-.pick b { font-size: 16px; font-weight: 700; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.pick small { font-size: 12px; color: var(--muted); }
+.pick { min-width: 0; width: 100%; overflow: hidden; }
+/* long Bey names wrap to a second line, then end in "…"; the build line wraps too */
+.pick b { font-size: 16px; font-weight: 700; line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.pick small { font-size: 12px; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
 .pick.on { border: 2px solid var(--accent); background: #0f1606; }
 .pick.on b { color: var(--accent); }
 .pick:disabled { opacity: .35; cursor: default; }
@@ -245,13 +247,13 @@ h1 .accent, .accent { color: var(--accent); }
 /* deck order */
 .ordset { margin: 4px 0 10px; }
 .ordslots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; }
-.oslot { border: 1px dashed var(--line); border-radius: 6px; min-height: 40px; padding: 3px 6px; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; flex-direction: column; }
-.oslot small { color: var(--muted); font-weight: 400; font-size: 11px; }
+.oslot { border: 1px dashed var(--line); border-radius: 6px; min-height: 40px; padding: 3px 6px; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; min-width: 0; }
+.oslot small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
 .oslot.on { border: 1px solid var(--accent); color: var(--accent); }
 .onum { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #000; font-size: 12px; align-items: center; justify-content: center; margin-right: 6px; vertical-align: 2px; }
-.ordrow { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 4px 0 10px; }
+.ordrow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 10px; }
 .ochip { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel-2); display: flex; flex-direction: column; }
 .ochip small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.ochip b { font-size: 15px; } .ochip span { font-size: 12px; color: var(--muted); }
+.ochip { min-width: 0; } .ochip b { font-size: 15px; overflow-wrap: anywhere; } .ochip span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .ochip.done { opacity: .4; }
 .ochip.now { border: 2px solid var(--accent); background: #0f1606; } .ochip.now b, .ochip.now small { color: var(--accent); }
