@@ -116,7 +116,7 @@ PAGES.account = async (main, [sub, arg]) => {
       const ev = evById.get(r.event_id) || {}; const p = S.players.find(x => x.id === r.player_id);
       return `<tr><td><a href="#/event/${r.event_id}">${esc(ev.name || 'Event')}</a><br><small>${fmtDate(ev.event_date)}</small></td><td>${esc(playerName(p))}</td>
         <td>${r.deck_status === 'verified' ? '<span class="chip good">Checked</span>' : '<span class="chip warn">Not checked</span>'}</td>
-        <td>${r.deck_status !== 'verified' && ev.status !== 'finished' ? `<a class="btn small" href="#/register/${r.event_id}/${r.player_id}">Edit deck</a>` : `<details><summary>Deck</summary>${DECK.html(r.deck)}</details>`}</td></tr>`;
+        <td>${r.deck_status !== 'verified' && ['draft', 'open'].includes(ev.status) ? `<a class="btn small" href="#/register/${r.event_id}/${r.player_id}">Edit deck</a>` : `<details><summary>Deck</summary>${DECK.html(r.deck)}</details>`}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="muted">No registrations yet. Open an event to register.</p>'}
     <h2>Your data</h2>
     <div class="panel"><p>You can download everything Beyforce holds about your players, or erase a player's personal information from their Edit page.</p>
@@ -184,8 +184,14 @@ PAGES.register = async (main, [eventId, playerId, codeArg]) => {
   const existing = playerId ? regs.find(r => r.player_id === playerId) : null;
   const blocking = ev.tier !== 'X3' || ev.settings.blockDeckProblems;
 
+  if (existing && (existing.deck_status === 'verified' || !['draft', 'open'].includes(ev.status))) {
+    main.innerHTML = `<section class="wrap narrow"><a href="#/account">← Account</a><h1>Deck</h1><p class="muted">${esc(ev.name)} · ${esc(playerId)}</p>
+      <div class="note"><p>${existing.deck_status === 'verified' ? 'A judge has checked this deck, so it\'s locked for the event.' : 'Decks locked when the event started.'} If a part breaks, a judge can record a replacement.</p></div>${DECK.html(existing.deck)}</section>`;
+    return;
+  }
   if (existing) {
     main.innerHTML = `<section class="wrap narrow"><a href="#/account">← Account</a><h1>Edit deck</h1><p class="muted">${esc(ev.name)} · ${esc(playerId)}</p>
+      <p class="muted">You can change your deck until the event starts or a judge checks it at check-in, whichever comes first. Nobody else can see it before then.</p>
       <div id="pickdeck"></div><div id="deck"></div><div id="dstat"></div><button class="btn primary" id="save">Save deck</button></section>`;
     let ed = DECK.editor($('#deck'), existing.deck, { banned, size, onStatus: s => deckStatus(s, blocking) });
     const saved = await loadSavedDecks([playerId]);

@@ -291,6 +291,9 @@ grant select on public.accounts to authenticated;
 grant select, update on public.players to authenticated;
 grant select, insert, update, delete on public.parts, public.events, public.divisions, public.tickets, public.registrations, public.stations, public.rounds, public.matches, public.battles to authenticated;
 grant select on public.waivers, public.audit_log to authenticated;
+-- Bey builds are kept off the public battles table (they'd reveal decks mid-event); judges get them through judge_match_decks, stats once an event finishes.
+revoke select on public.battles from anon, authenticated;
+grant select (id, match_id, seq, scorer, finish, points, reason, b_side, bey1, bey2, judge_id, voided, at) on public.battles to anon, authenticated;
 grant usage on all sequences in schema public to authenticated;
 
 -- ---------- Saved decks ----------

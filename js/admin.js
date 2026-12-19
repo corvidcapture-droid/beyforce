@@ -370,10 +370,13 @@ async function adminEvent(main, id, tab) {
 
   async function log(el) {
     const rows = await q(sb.from('audit_log').select('*').eq('event_id', id).order('at', { ascending: false }).limit(200));
-    const ids = [...new Set(rows.flatMap(r => [r.actor, (r.detail || {}).to]).filter(v => /^BF-\d+$/.test(v || '')))];
+    const ids = [...new Set(rows.flatMap(r => [r.actor, (r.detail || {}).to, (r.detail || {}).player, ...String((r.detail || {}).players || '').split(', ')]).filter(v => /^BF-\d+$/.test(v || '')))];
     const nm = new Map((ids.length ? await q(sb.from('player_cards').select('id, name').in('id', ids)) : []).map(c => [c.id, c.name]));
     const who = v => nm.get(v) || v;
-    el.innerHTML = `<div class="panel scroll"><table class="t"><thead><tr><th>Time</th><th>Who</th><th>What</th></tr></thead><tbody>${rows.map(r => `<tr><td>${fmtTime(r.at)}</td><td>${esc(who(r.actor))}</td><td>${esc(r.action.replace(/_/g, ' '))} <small>${esc(Object.entries(r.detail || {}).filter(([k]) => ['reason', 'note', 'to', 'station'].includes(k)).map(([k, v]) => k + ': ' + (k === 'to' ? who(v) : v)).join(' · '))}</small></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing logged yet.</td></tr>'}</tbody></table></div>`;
+    const only = el.dataset.decks === '1', shown = only ? rows.filter(r => r.action === 'deck_viewed') : rows;
+    el.innerHTML = `<div class="panel"><label class="check"><input type="checkbox" id="lg-decks" ${only ? 'checked' : ''}><span>Only show deck views</span></label><p class="muted" style="margin:4px 0 0">Every time a judge opens a player's deck (deck check or the match they're judging) it's listed here.</p></div>
+      <div class="panel scroll"><table class="t"><thead><tr><th>Time</th><th>Who</th><th>What</th></tr></thead><tbody>${shown.map(r => `<tr><td>${fmtTime(r.at)}</td><td>${esc(who(r.actor))}</td><td>${esc(r.action.replace(/_/g, ' '))} <small>${esc(Object.entries(r.detail || {}).filter(([k]) => ['reason', 'note', 'to', 'station', 'player', 'players', 'via'].includes(k)).map(([k, v]) => k + ': ' + (k === 'to' || k === 'player' ? who(v) : k === 'players' ? String(v).split(', ').map(who).join(' vs ') : v)).join(' · '))}</small></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing logged yet.</td></tr>'}</tbody></table></div>`;
+    $('#lg-decks', el).onchange = e => { el.dataset.decks = e.target.checked ? '1' : ''; log(el); };
   }
 
   draw();

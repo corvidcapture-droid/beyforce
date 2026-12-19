@@ -55,7 +55,7 @@ const PRIVACY = `
 <p>Questions or requests: speak to an organiser at any event, or use the contact details on the ticket page.</p>`;
 
 // Rulings: built on the WBO Beyblade X rulebook, with local Beyforce rulings marked.
-const RULES_VERSION = '2026.12-draft-2';
+const RULES_VERSION = '2026.12-draft-3';
 const RULES = [
   { n: '1', t: 'Scoring and finishes', items: [
     ['1.1', 'A battle ends with one finish. Spin finish: the opposing Bey stops spinning first. 1 point.'],
@@ -77,7 +77,7 @@ const RULES = [
   ]},
   { n: '3', t: 'Deck rules', items: [
     ['3.1', 'A deck is 3 Beys with no repeating parts: no part may appear on more than one Bey in the deck.'],
-    ['3.2', 'Decks are registered in Beyforce before the event and checked by a judge before round 1. A checked deck is locked for the event.', true],
+    ['3.2', 'Decks are registered in Beyforce before the event. A player may change their deck until the event starts or until a judge checks it at check-in, whichever comes first. A checked deck is locked for the event, and every deck locks when the event starts. Decks are private: no player can see another player\'s deck before or during the event.', true],
     ['3.3', 'Broken or modified parts are illegal. A broken part may be replaced with the same part, or with another legal part a judge approves. The judge records the replacement in Beyforce with a reason; battles already played keep the old build.', true],
     ['3.4', 'Banned parts: the Metal Needle (MN) bit. Event organisers may ban further parts for a specific event; these are listed on the event page.', true]
   ]},
@@ -105,6 +105,7 @@ const RULES = [
     ['7.2', 'A judge never judges a match they are playing in.', true],
     ['7.3', 'Judges and organisers can reopen a confirmed result to correct it. Every correction is logged with a reason.', true],
     ['7.4', 'The head judge has the final say on rulings at an event.']
+    ['7.5', 'Judges may open a player\'s deck only to do their judging duties: a deck check, or the match they are judging. A judge never checks decks in a division they are playing in. Every time a judge opens a deck, Beyforce records it for the organisers. Looking up a deck for any other reason, or passing deck information to a player, is unsporting conduct and can lead to disqualification from the event.', true],
   ]},
   { n: '8', t: 'Disputes', items: [
     ['8.1', 'A player who disagrees with a ruling tells the station judge before the next battle starts. The station judge can call the head judge.'],

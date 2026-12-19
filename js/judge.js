@@ -100,7 +100,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
   const refresh = async () => { D = await loadEvent(eventId); D.battles = await loadBattles(D); };
   const loadBattles = async D => {
     const ids = D.matches.filter(m => m.status === 'live' || m.status === 'queued').map(m => m.id);
-    return ids.length ? await q(sb.from('battles').select('*').in('match_id', ids).eq('voided', false).order('seq')) : [];
+    return ids.length ? await q(sb.from('battles').select('id, match_id, seq, scorer, finish, points, reason, b_side, bey1, bey2, judge_id, voided, at').in('match_id', ids).eq('voided', false).order('seq')) : [];
   };
   const act = async (name, args, msg) => {
     if (busy) return; busy = true;
@@ -155,10 +155,15 @@ PAGES.judge = async (main, [eventId, tab]) => {
     const m = ms[0];
     if (!DECKS[m.id]) {
       el.innerHTML = '<div class="panel"><p class="muted">Loading decks…</p></div>';
-      rpc('judge_match_decks', { ...creds, p_match: m.id }).then(d => { DECKS[m.id] = d; draw(); }).catch(err => toast(errMsg(err), 'bad'));
+      rpc('judge_match_decks', { ...creds, p_match: m.id }).then(d => { DECKS[m.id] = d; draw(); }).catch(err => { DECKS[m.id] = { blocked: errMsg(err) }; draw(); });
       return;
     }
-    const { decks, orders } = DECKS[m.id];
+    if (DECKS[m.id].blocked) {
+      el.innerHTML = `<div class="panel"><h2>Stadium ${s.number}</h2><p><b>${esc(regName(D, m.p1))}</b> vs <b>${esc(regName(D, m.p2))}</b></p><div class="note"><p>${esc(DECKS[m.id].blocked)}</p></div><button class="btn small ghost" data-retry>Try again</button></div>`;
+      $('[data-retry]', el).onclick = () => { delete DECKS[m.id]; draw(); };
+      return;
+    }
+    const { decks, orders, builds = {} } = DECKS[m.id];
     const bs = D.battles.filter(b => b.match_id === m.id);
     const bReg = m.b_side || m.p1, xReg = bReg === m.p1 ? m.p2 : m.p1;
     const sideNo = reg => (reg === m.p1 ? 1 : 2);
@@ -191,7 +196,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
       ${setting ? orderBox(reg) : isLocked ? orderView(reg) : ''}
       <div class="fins">${['spin', 'over', 'burst', 'extreme'].map(f => `<button data-f="${f}" data-r="${reg}" ${!ready ? 'disabled' : ''}>${FIN[f].label}<b>+${FIN[f].pts}</b></button>`).join('')}
       <button class="misc" data-f="misc" data-r="${reg}" ${won || isMine ? 'disabled' : ''}>+1 Misc</button></div></div>`;
-    const beyName = (b, sd) => { const build = sd === 1 ? b.bey1_build : b.bey2_build, v = sd === 1 ? b.bey1 : b.bey2; return v === 0 ? '?' : build ? beyTitle(build) : '–'; };
+    const beyName = (b, sd) => { const v = sd === 1 ? b.bey1 : b.bey2, build = (builds[b.seq] || [])[sd - 1] || (v > 0 ? deckOf(sd === 1 ? m.p1 : m.p2)[v - 1] : null); return v === 0 ? '?' : build ? beyTitle(build) : '–'; };
     const complete = reg => (draft[reg] || []).length === deckOf(reg).length;
     el.innerHTML = `<div class="panel">
       <div class="judge-bar"><div><b>${m.stage === 'cut' ? 'Top cut' : 'Round ' + m.round_no}</b> <small>${esc((D.divisions.find(d => d.id === m.division_id) || {}).name || '')}</small></div>
@@ -247,11 +252,14 @@ PAGES.judge = async (main, [eventId, tab]) => {
   }
 
   function deckChecks(body) {
+    const myDivs = new Set(D.entries.filter(e => e.player_id === J.id && !e.dropped).map(e => e.division_id));
+    const checkable = D.entries.filter(e => !e.dropped && !myDivs.has(e.division_id));
     body.innerHTML = `<div class="panel"><div class="row" id="dk"><input id="dk-id" placeholder="Find a player: name, nickname or ID" aria-label="Find a player's deck"><button type="button" class="btn" id="dk-scan">Scan QR</button></div></div>
-      <div class="panel scroll"><h3>Not checked yet</h3>${D.entries.filter(e => e.deck_status !== 'verified' && !e.dropped).map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
+      <div class="panel scroll"><h3>Not checked yet</h3>${myDivs.size ? `<p class="muted">You're playing at this event, so players in your division aren't listed. Another judge or an organiser checks their decks.</p>` : ''}${checkable.filter(e => e.deck_status !== 'verified').map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
     const open = async pid => {
-      const e = D.entries.find(x => x.player_id === pid);
+      const e = D.entries.find(x => x.player_id === pid && !x.dropped);
       if (!e) return toast('That player isn\'t registered for this event', 'bad');
+      if (myDivs.has(e.division_id)) return toast('You\'re playing in this division, so another judge or an organiser checks this deck', 'bad');
       try {
         const r = await rpc('judge_deck', { ...creds, p_reg: e.id });
         await DECK.load();
@@ -270,7 +278,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
         };
       } catch (err) { toast(errMsg(err), 'bad'); }
     };
-    playerSearch($('#dk-id'), searchList(D.entries.filter(e => !e.dropped).map(e => ({ id: e.player_id, name: e.name, sub: e.deck_status === 'verified' ? 'checked' : '' }))), it => open(it.id));
+    playerSearch($('#dk-id'), searchList(checkable.map(e => ({ id: e.player_id, name: e.name, sub: e.deck_status === 'verified' ? 'checked' : '' }))), it => open(it.id));
     $('#dk-scan').onclick = async () => { const t = await scanQR(); if (t) open(pickPlayerId(t)); };
     $$('[data-open]').forEach(b => b.onclick = () => open(b.dataset.open));
   }

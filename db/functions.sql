@@ -125,6 +125,8 @@ begin
   if not found then raise exception 'Not your registration' using errcode = 'P0001'; end if;
   if r.deck_status = 'verified' then raise exception 'This deck has been checked by a judge and is locked' using errcode = 'P0001'; end if;
   select * into ev from public.events where id = r.event_id;
+  if ev.status not in ('draft', 'open') or exists (select 1 from public.rounds where event_id = ev.id) then
+    raise exception 'Decks are locked: the event has started' using errcode = 'P0001'; end if;
   select coalesce(array_agg(x::int), '{}') into v_banned from jsonb_array_elements_text(coalesce(ev.settings->'banned', '[]')) x;
   probs := public.deck_problems(p_deck, v_banned, coalesce((ev.settings->>'deckSize')::int, 3));
   if (ev.tier in ('X1', 'X2') or coalesce((ev.settings->>'blockDeckProblems')::boolean, false)) and array_length(probs, 1) > 0 then
@@ -144,6 +146,21 @@ begin
   return jsonb_build_object('id', p.id, 'name', p.first_name || ' ' || p.last_name, 'level', p.judge_level);
 end $$;
 
+-- Who may open a registered deck for a deck check: only on the event day (or once it's running),
+-- and never a deck in a division the judge is playing in.
+create or replace function public.judge_deck_guard(p_judge text, r public.registrations) returns void
+language plpgsql security definer set search_path = public as $$
+declare ev public.events; jid text := upper(trim(p_judge));
+begin
+  select * into ev from public.events where id = r.event_id;
+  if ev.status = 'finished' then raise exception 'This event has finished' using errcode = 'P0001'; end if;
+  if ev.status <> 'running' and ev.event_date <> (now() at time zone 'Africa/Johannesburg')::date then
+    raise exception 'Decks can only be opened on the event day' using errcode = 'P0001'; end if;
+  if r.player_id = jid then raise exception 'You can''t check your own deck' using errcode = 'P0001'; end if;
+  if exists (select 1 from public.registrations x where x.event_id = r.event_id and x.division_id = r.division_id and x.player_id = jid and not x.dropped) then
+    raise exception 'You''re playing in this division, so another judge or an organiser checks these decks' using errcode = 'P0001'; end if;
+end $$;
+
 create or replace function public.judge_deck(p_judge text, p_pin text, p_reg uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare e text; r public.registrations;
@@ -151,6 +168,9 @@ begin
   e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
   select * into r from public.registrations where id = p_reg;
   if not found then raise exception 'Registration not found' using errcode = 'P0001'; end if;
+  perform public.judge_deck_guard(p_judge, r);
+  insert into public.audit_log (event_id, actor, action, detail)
+    values (r.event_id, upper(trim(p_judge)), 'deck_viewed', jsonb_build_object('player', r.player_id, 'via', 'deck check'));
   return jsonb_build_object('id', r.id, 'player_id', r.player_id, 'deck', r.deck, 'deck_status', r.deck_status, 'deck_note', r.deck_note,
     'verified_by', r.deck_verified_by, 'event_id', r.event_id);
 end $$;
@@ -163,7 +183,7 @@ begin
   select * into j from public.players where id = upper(trim(p_judge));
   select * into r from public.registrations where id = p_reg for update;
   if not found then raise exception 'Registration not found' using errcode = 'P0001'; end if;
-  if r.player_id = j.id then raise exception 'You can''t check your own deck' using errcode = 'P0001'; end if;
+  perform public.judge_deck_guard(p_judge, r);
   if r.deck_status = 'verified' and j.judge_level <> 'head' then raise exception 'This deck is locked. A head judge can change it.' using errcode = 'P0001'; end if;
   if p_deck is not null and p_deck <> r.deck and coalesce(trim(p_note), '') = '' then
     raise exception 'Give a reason for changing the deck' using errcode = 'P0001'; end if;
@@ -459,7 +479,9 @@ end $$;
 create or replace function public.stats_data() returns jsonb
 language sql stable security definer set search_path = public as $$
   with ev as (select id, name, event_date, region, tier, status from public.events where status in ('running', 'finished')),
-  rg as (select r.id, r.event_id, r.division_id, r.player_id, r.dropped, r.deck from public.registrations r where r.event_id in (select id from ev)),
+  rg as (select r.id, r.event_id, r.division_id, r.player_id, r.dropped,
+           case when (select status from ev where ev.id = r.event_id) = 'finished' then r.deck end as deck
+         from public.registrations r where r.event_id in (select id from ev)),
   mt as (select m.id, m.event_id, m.division_id, m.round_id, m.slot, m.p1, m.p2, m.score1, m.score2, m.winner, m.target, m.status, m.started_at, m.confirmed_at, m.confirmed_by
          from public.matches m where m.event_id in (select id from ev))
   select jsonb_build_object(
@@ -467,8 +489,9 @@ language sql stable security definer set search_path = public as $$
     'divisions', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'event_id', d.event_id, 'name', d.name)), '[]') from public.divisions d where d.event_id in (select id from ev)),
     'rounds', (select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'division_id', r.division_id, 'stage', r.stage, 'number', r.number)), '[]') from public.rounds r where r.event_id in (select id from ev)),
     'matches', (select coalesce(jsonb_agg(to_jsonb(mt)), '[]') from mt),
-    'battles', (select coalesce(jsonb_agg(jsonb_build_array(b.match_id, b.seq, b.scorer, b.finish, b.points, b.reason, b.b_side, b.bey1_build, b.bey2_build) order by b.match_id, b.seq), '[]')
-                from public.battles b where not b.voided and b.match_id in (select id from mt)),
+    'battles', (select coalesce(jsonb_agg(jsonb_build_array(b.match_id, b.seq, b.scorer, b.finish, b.points, b.reason, b.b_side,
+                  case when fin then b.bey1_build end, case when fin then b.bey2_build end) order by b.match_id, b.seq), '[]')
+                from public.battles b join (select mt.id, ev.status = 'finished' as fin from mt join ev on ev.id = mt.event_id) f on f.id = b.match_id where not b.voided),
     'regs', (select coalesce(jsonb_agg(to_jsonb(rg)), '[]') from rg),
     'players', (select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name)), '[]') from public.player_cards c where c.id in (select player_id from rg)),
     'parts', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'abbr', p.abbr, 'slot', p.slot)), '[]') from public.parts p)
@@ -602,14 +625,26 @@ end $$;
 -- Both decks plus the locked orders, for the judge scoring this match
 create or replace function public.judge_match_decks(p_judge text, p_pin text, p_match uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare e text; m public.matches;
+declare e text; m public.matches; jid text := upper(trim(p_judge));
 begin
   e := public.pin_error(p_judge, p_pin, true); if e is not null then return jsonb_build_object('error', e); end if;
   select * into m from public.matches where id = p_match;
   if not found then raise exception 'Match not found' using errcode = 'P0001'; end if;
+  if exists (select 1 from public.registrations where id in (m.p1, m.p2) and player_id = jid) then
+    raise exception 'You''re playing in this match, so another judge scores it' using errcode = 'P0001'; end if;
+  if m.status not in ('queued', 'live') then raise exception 'Decks are only shown while the match is being played' using errcode = 'P0001'; end if;
+  if not exists (select 1 from public.stations where id = m.station_id and jid = any(judges)) then
+    raise exception 'Join this stadium to judge its match' using errcode = 'P0001'; end if;
+  -- one log line per judge per match (the screen reloads decks often)
+  if not exists (select 1 from public.audit_log where action = 'deck_viewed' and actor = jid and detail->>'match' = p_match::text) then
+    insert into public.audit_log (event_id, actor, action, detail)
+      values (m.event_id, jid, 'deck_viewed', jsonb_build_object('via', 'match', 'match', p_match,
+        'players', (select string_agg(player_id, ', ') from public.registrations where id in (m.p1, m.p2))));
+  end if;
   return jsonb_build_object(
     'decks', jsonb_build_object(m.p1::text, (select deck from public.registrations where id = m.p1), coalesce(m.p2::text, '-'), (select deck from public.registrations where id = m.p2)),
-    'orders', (select coalesce(jsonb_object_agg(cycle::text || ':' || side::text, to_jsonb(beys)), '{}') from public.match_orders where match_id = p_match));
+    'orders', (select coalesce(jsonb_object_agg(cycle::text || ':' || side::text, to_jsonb(beys)), '{}') from public.match_orders where match_id = p_match),
+    'builds', (select coalesce(jsonb_object_agg(seq::text, jsonb_build_array(bey1_build, bey2_build)), '{}') from public.battles where match_id = p_match and not voided));
 end $$;
 
 revoke execute on function public.bey_position from public, anon, authenticated;
