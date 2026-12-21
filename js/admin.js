@@ -201,7 +201,7 @@ async function adminEvent(main, id, tab) {
       <p class="muted" style="margin:10px 0 0">${D.regs.filter(r => r.checked_in).length} of ${D.regs.length} checked in · ${D.regs.filter(r => r.deck_status === 'verified').length} decks checked</p></div>
       <div class="panel scroll"><table class="t"><thead><tr><th>Player</th><th>Division</th><th>Deck</th><th>Here</th><th>Dropped</th><th></th></tr></thead><tbody>
       ${rows.map(({ r, e }) => `<tr><td>${esc(e.name || r.player_id)}<br><small>${esc(r.player_id)}</small></td><td>${esc((D.divisions.find(d => d.id === r.division_id) || {}).name || '')}</td>
-        <td>${r.deck_status === 'verified' ? `<span class="chip good">Checked · ${esc(judgeName(D, r.deck_verified_by || ''))}</span>` : '<span class="chip warn">Not checked</span>'}<details><summary><small>View</small></summary>${DECK.html(r.deck)}${r.deck_note ? `<small>Note: ${esc(r.deck_note)}</small>` : ''}<button class="btn small ghost" data-rp="${r.id}" style="margin-top:6px">Replace part</button></details></td>
+        <td>${r.deck_status === 'verified' ? `<span class="chip good">Checked · ${esc(judgeName(D, r.deck_verified_by || ''))}</span>` : `<span class="chip warn">Not checked</span> <button class="btn small" data-ck="${r.id}">Check deck</button>`}<details><summary><small>View</small></summary>${DECK.html(r.deck)}${r.deck_note ? `<small>Note: ${esc(r.deck_note)}</small>` : ''}<button class="btn small ghost" data-rp="${r.id}" style="margin-top:6px">Replace part</button></details></td>
         <td><input type="checkbox" data-ci="${r.id}" ${r.checked_in ? 'checked' : ''} aria-label="Checked in"></td>
         <td><input type="checkbox" data-drop="${r.id}" ${r.dropped ? 'checked' : ''} aria-label="Dropped"></td>
         <td><button class="btn small ghost" data-wv="${r.id}">Waiver</button></td></tr>`).join('')}</tbody></table></div>`;
@@ -220,6 +220,19 @@ async function adminEvent(main, id, tab) {
     $$('[data-drop]').forEach(c => c.onchange = async () => { await q(sb.from('registrations').update({ dropped: c.checked }).eq('id', c.dataset.drop)); toast(c.checked ? 'Dropped: won\'t be paired again' : 'Back in', 'good'); reload(); });
     $$('[data-rp]').forEach(b => b.onclick = () => { const r = D.regs.find(x => x.id === b.dataset.rp), e = D.entries.find(x => x.id === r.id) || {};
       replacePartModal([{ reg: r.id, name: e.name || r.player_id, deck: r.deck }], async args => { await rpc('admin_replace_part', args); toast('Part replaced', 'good'); reload(); }); });
+    $$('[data-ck]').forEach(b => b.onclick = () => {
+      const r = D.regs.find(x => x.id === b.dataset.ck), e = D.entries.find(x => x.id === r.id) || {};
+      const m = modal(`<h2>Check deck</h2><p><b>${esc(e.name || r.player_id)}</b> · ${esc(r.player_id)}</p>
+        <p class="muted">Compare each Bey with what the player shows you, top and bottom. Fix any part that's wrong and say why.</p>
+        <div id="ak-deck"></div>${field('ak-note', 'Note (needed if you change a part)', '<input id="ak-note">')}
+        <div class="row" style="gap:8px;margin-top:12px"><button class="btn primary" data-ok>Deck checked</button><button class="btn ghost" data-x>Cancel</button></div>`);
+      const ed = DECK.editor($('#ak-deck', m.el), r.deck, { banned: D.ev.settings.banned || [], size: D.ev.settings.deckSize || 3 });
+      $('[data-x]', m.el).onclick = m.close;
+      $('[data-ok]', m.el).onclick = async () => {
+        try { await rpc('admin_verify_deck', { p_reg: r.id, p_deck: ed.get(), p_note: $('#ak-note', m.el).value }); m.close(); toast('Deck checked and locked', 'good'); reload(); }
+        catch (err) { toast(errMsg(err), 'bad'); }
+      };
+    });
     $$('[data-wv]').forEach(b => b.onclick = async () => {
       const w = await q(sb.from('waivers').select('*').eq('registration_id', b.dataset.wv).maybeSingle());
       const m = modal(w ? `<h2>Waiver</h2><p>Signed by <b>${esc(w.signer_name)}</b> (${w.signer_role === 'guardian' ? 'parent or guardian' : 'the player'}) on ${new Date(w.signed_at).toLocaleString('en-ZA')}</p>

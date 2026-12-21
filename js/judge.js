@@ -3,7 +3,7 @@
 
 function modal(html) {
   const ov = document.createElement('div'); ov.className = 'scan'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
-  ov.innerHTML = `<div class="panel" style="width:min(92vw,460px);margin:0">${html}</div>`;
+  ov.innerHTML = `<div class="panel" style="width:min(92vw,460px);margin:0;max-height:90vh;overflow-y:auto;overscroll-behavior:contain">${html}</div>`;
   document.body.appendChild(ov);
   return { el: ov, close: () => ov.remove() };
 }
@@ -255,7 +255,7 @@ PAGES.judge = async (main, [eventId, tab]) => {
     const myDivs = new Set(D.entries.filter(e => e.player_id === J.id && !e.dropped).map(e => e.division_id));
     const checkable = D.entries.filter(e => !e.dropped && !myDivs.has(e.division_id));
     body.innerHTML = `<div class="panel"><div class="row" id="dk"><input id="dk-id" placeholder="Find a player: name, nickname or ID" aria-label="Find a player's deck"><button type="button" class="btn" id="dk-scan">Scan QR</button></div></div>
-      <div class="panel scroll"><h3>Not checked yet</h3>${myDivs.size ? `<p class="muted">You're playing at this event, so players in your division aren't listed. Another judge or an organiser checks their decks.</p>` : ''}${checkable.filter(e => e.deck_status !== 'verified').map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
+      <div class="panel scroll"><h3>Not checked yet</h3>${myDivs.size ? `<p class="muted">You're playing at this event, so players in your division aren't listed. Another judge, or an organiser in Admin → Players, checks their decks.</p>` : ''}${checkable.filter(e => e.deck_status !== 'verified').map(e => `<button class="btn small" style="margin:3px" data-open="${e.player_id}">${esc(e.name)}</button>`).join('') || '<p class="muted">Every deck has been checked.</p>'}</div><div id="dk-out"></div>`;
     const open = async pid => {
       const e = D.entries.find(x => x.player_id === pid && !x.dropped);
       if (!e) return toast('That player isn\'t registered for this event', 'bad');

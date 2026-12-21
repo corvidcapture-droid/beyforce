@@ -501,6 +501,25 @@ $$;
 revoke execute on function public.bey_cycle_used, public.bey_check, public.replace_part_core from public, anon, authenticated;
 grant execute on function public.admin_replace_part to authenticated;
 
+-- Organisers can check decks too (for when every judge is playing in that division)
+create or replace function public.admin_verify_deck(p_reg uuid, p_deck jsonb, p_note text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r public.registrations; who text;
+begin
+  if not public.is_organiser() then raise exception 'Only organisers can do this' using errcode = 'P0001'; end if;
+  select * into r from public.registrations where id = p_reg for update;
+  if not found then raise exception 'Registration not found' using errcode = 'P0001'; end if;
+  if p_deck is not null and p_deck <> r.deck and coalesce(trim(p_note), '') = '' then
+    raise exception 'Give a reason for changing the deck' using errcode = 'P0001'; end if;
+  who := coalesce((select email from public.accounts where id = auth.uid()), 'organiser');
+  update public.registrations set deck = coalesce(p_deck, deck), deck_status = 'verified', deck_verified_by = who,
+    deck_note = coalesce(nullif(trim(p_note), ''), deck_note) where id = p_reg;
+  insert into public.audit_log (event_id, actor, action, detail) values (r.event_id, who, 'deck_verified',
+    jsonb_build_object('registration', p_reg, 'player', r.player_id, 'changed', p_deck is not null and p_deck <> r.deck, 'note', p_note, 'via', 'organiser'));
+end $$;
+revoke execute on function public.admin_verify_deck from public, anon;
+grant execute on function public.admin_verify_deck to authenticated;
+
 grant execute on function public.stats_data to anon, authenticated;
 
 create or replace function public.save_deck(p_player text, p_id uuid, p_name text, p_deck jsonb, p_equip boolean default null) returns uuid
